@@ -365,14 +365,19 @@ it('closes captured pane tabs and rechecks tabs moved or closed while their menu
   const guide = Object.values(surface.layout.tabs)[0]!
   const guideTarget = { kind: 'tab', value: { sessionId: SESSION, paneId: surface.layout.activePaneId, tab: guide } } as const
   const empty = h.menus.resolve(guideTarget)
-  expect(empty.source.getSnapshot()).toEqual([])
+  expect(empty.source.getSnapshot().map(action => action.id)).toEqual(['sidebar.close/pin'])
+  empty.select('sidebar.close/pin')
+  const pinnedGuide = h.menus.resolve(guideTarget)
+  expect(pinnedGuide.source.getSnapshot().map(action => action.id)).toEqual(['sidebar.close/unpin'])
+  pinnedGuide.select('sidebar.close/unpin')
+  pinnedGuide.dispose()
   empty.dispose()
   const run = vi.fn()
   const remove = h.menus.register({ id: 'plugin.guide', target: 'tab', order: 200,
     resolve: () => [{ id: 'inspect', label: 'Inspect', run }],
   })
   const extended = h.menus.resolve(guideTarget)
-  expect(extended.source.getSnapshot().map(action => action.id)).toEqual(['plugin.guide/inspect'])
+  expect(extended.source.getSnapshot().map(action => action.id)).toEqual(['sidebar.close/pin', 'plugin.guide/inspect'])
   extended.select('plugin.guide/inspect')
   expect(run).toHaveBeenCalledOnce()
   remove()
@@ -385,7 +390,7 @@ it('closes captured pane tabs and rechecks tabs moved or closed while their menu
   const target = (tab: typeof first) => ({ kind: 'tab', value: { sessionId: SESSION, paneId, tab } }) as const
   const right = h.menus.resolve(target(first))
   expect(right.source.getSnapshot().map(action => [action.id, action.icon !== undefined])).toEqual([
-    ['sidebar.close/close', true], ['sidebar.close/others', false], ['sidebar.close/right', false],
+    ['sidebar.close/close', true], ['sidebar.close/others', false], ['sidebar.close/right', false], ['sidebar.close/pin', false],
   ])
   h.ctx.sidebarRight.closeIn(SESSION, second.id)
   right.select('sidebar.close/right')

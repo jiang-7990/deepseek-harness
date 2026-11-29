@@ -158,6 +158,12 @@ None; this package neither assembles nor sends a provider request.
 - **Titles are fixed at open time.** A type's `title(address)` is captured into the record; a live title comes only from the optional title seat.
 - **No content navigation stack.** Stepping back replays layout operations; an editor-style back/forward over visited content is not built.
 
+## Pinned tabs
+
+A tab can be pinned from its own menu; the row appears whenever that tab has a menu at all. Pins are global: one record at `dsh.layout.pinned.v1` lists up to nine tab identities (kind, content id, title) with a schema version and a revision, and every window reads it before writing. `ctx.sidebarRight.pin(tabId)`, `unpin(tabId)`, `isPinned(tabId)`, `unlockAll()` and `pinnedTabs()` are the public face; the menu resolves against the Session it opened in through the internal session-scoped variants, so a tab in a background Session pins where it lives. A damaged record, an older version, and unreadable storage all read as empty instead of blocking the column.
+
+The record is the baseline a later stage applies. This release keeps and writes it; it does not yet reopen pinned tabs on its own, and it does not change how the column renders.
+
 <a id="dev-note"></a>
 ### Dev Note
 

@@ -537,6 +537,29 @@ describe('SidebarRightController — layout operations', () => {
     expect(controller.split(dockPaneIds(layout()).at(-1))).toBeUndefined()
   })
 
+  it('pins and releases a tab through the global record', () => {
+    const { controller, instance, publish, expand } = harness()
+    instance.actions.open(SESSION)
+    expand()
+    publish()
+    let tabId: TabId | undefined
+    instance.actions.openContent(SESSION, { kind: 'text', contentId: 'file:a', title: 'A' }, (id) => { tabId = id })
+    publish()
+    const tab = instance.getSnapshot().bySession[SESSION]!.layout.tabs[tabId!]!
+    expect(controller.pinnedTabs()).toEqual([])
+    expect(controller.pin(tab.id)).toBe(true)
+    expect(controller.isPinned(tab.id)).toBe(true)
+    expect(controller.pin(tab.id)).toBe(false)
+    expect(controller.pinnedTabs()).toEqual([{ kind: tab.kind, contentId: tab.contentId, title: tab.title }])
+    expect(controller.unpin(tab.id)).toBe(true)
+    expect(controller.isPinned(tab.id)).toBe(false)
+    expect(controller.unpin(tab.id)).toBe(false)
+    expect(controller.pin(tab.id)).toBe(true)
+    expect(controller.unlockAll()).toBe(1)
+    expect(controller.isPinned(tab.id)).toBe(false)
+    expect(controller.pin('missing' as TabId)).toBe(false)
+  })
+
   it('floats a docked tab, and leaves a floating or missing tab alone', () => {
     const { controller, publish, layout, tabOf, entries } = harness()
     publish()

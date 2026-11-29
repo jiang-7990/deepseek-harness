@@ -39,6 +39,10 @@ import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from
 import type { FloatRect, LayoutState, PaneId, TabId, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { activeDockPaneId, canSplit, findContentTab, findPaneContentTab, dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { SIDEBAR_MAX_DOCKED_PANES } from './dock-policy.ts'
+import {
+  clearedPinned, holdsPinned, readPinned, withPinned, withoutPinned, writePinned,
+  type PinnedSnapshot, type PinnedTab,
+} from './pins.ts'
 import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarRightNavigationParams, SidebarRightResourceParams, SidebarRightTabParamsFor, SidebarRightTabParamsMap } from './contract/params.ts'
@@ -282,6 +286,34 @@ export interface ISidebarRight {
    */
   active(): TabRecord | undefined
   /**
+   * Pin a tab of the on-screen Session into the global record.
+   * @param tabId - the tab to pin.
+   * @returns whether the record now holds it.
+   */
+  pin(tabId: TabId): boolean
+  /**
+   * Release one pinned tab.
+   * @param tabId - the tab to unpin.
+   * @returns whether the record held it.
+   */
+  unpin(tabId: TabId): boolean
+  /**
+   * Whether a tab of the on-screen Session is pinned.
+   * @param tabId - the tab to test.
+   * @returns whether the record holds its kind and content.
+   */
+  isPinned(tabId: TabId): boolean
+  /**
+   * Release every pinned tab.
+   * @returns how many tabs were released.
+   */
+  unlockAll(): number
+  /**
+   * The pinned tabs, in the order they were pinned.
+   * @returns the validated global record's tabs.
+   */
+  pinnedTabs(): readonly PinnedTab[]
+  /**
    * Whether the column is currently showing its panel.
    * @returns `true` while expanded; `false` while collapsed to its rail.
    */
@@ -315,6 +347,15 @@ export interface ISidebarRight {
   dock(paneId: PaneId): void
 }
 
+/** The page-level storage when the runtime provides one; reading it may itself fail. */
+function browserStorage(): Storage | undefined {
+  try {
+    return globalThis.localStorage
+  } catch (_storageUnavailable) {
+    return undefined
+  }
+}
+
 /** Cross-plugin right-Sidebar face (ctx.sidebarRight). */
 export class SidebarRightController implements ISidebarRight {
   /** Open tab metadata across saved and adopted Sessions, independent of visible seats. */
@@ -344,6 +385,9 @@ export class SidebarRightController implements ISidebarRight {
    */
   readonly tabDomain: TabDomain
 
+  /** The global pinned record, read once at construction and written through on every change. */
+  private pinnedState: PinnedSnapshot
+
   /**
    * @param tabs - the tab-type registry consulted to claim an address.
    * @param pin - `ctx.resources.pin`, which the Tab domain holds addresses with.
@@ -362,6 +406,7 @@ export class SidebarRightController implements ISidebarRight {
     this.openTabs = sessions.openTabs
     this.flashes = sessions.flashes
     this.tabDomain = new TabDomain(this, pin)
+    this.pinnedState = readPinned(browserStorage())
   }
 
   /**
@@ -619,6 +664,104 @@ export class SidebarRightController implements ISidebarRight {
     if (layout === undefined) return undefined
     const { activeTabId } = getPane(layout, layout.activePaneId)
     return Object.values(layout.tabs).find(tab => tab.id === activeTabId)
+  }
+
+  /**
+   * Pin a tab of the on-screen Session into the global record.
+   * @param tabId - the tab to pin.
+   * @returns whether the record now holds it.
+   */
+  pin(tabId: TabId): boolean {
+    const screen = this.screen()
+    return screen !== undefined && this.pinIn(screen.sessionId, tabId)
+  }
+
+  /**
+   * Pin one Session's tab into the global record, whichever Session is on screen.
+   * @internal The menu resolves against its own Session, and the public face lands here too.
+   * @param sessionId - owning Session.
+   * @param tabId - the tab to pin.
+   * @returns whether the record now holds it.
+   */
+  pinIn(sessionId: SessionId, tabId: TabId): boolean {
+    const tab = this.adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId]?.layout.tabs[tabId]
+    if (tab === undefined) return false
+    return this.commitPinned(withPinned(this.pinnedState, { kind: tab.kind, contentId: tab.contentId, title: tab.title }))
+  }
+
+  /**
+   * Release one pinned tab.
+   * @param tabId - the tab to unpin.
+   * @returns whether the record held it.
+   */
+  unpin(tabId: TabId): boolean {
+    const screen = this.screen()
+    return screen !== undefined && this.unpinIn(screen.sessionId, tabId)
+  }
+
+  /**
+   * Release one Session's pinned tab, whichever Session is on screen.
+   * @internal The menu resolves against its own Session, and the public face lands here too.
+   * @param sessionId - owning Session.
+   * @param tabId - the tab to unpin.
+   * @returns whether the record held it.
+   */
+  unpinIn(sessionId: SessionId, tabId: TabId): boolean {
+    const tab = this.adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId]?.layout.tabs[tabId]
+    if (tab === undefined) return false
+    return this.commitPinned(withoutPinned(this.pinnedState, tab))
+  }
+
+  /**
+   * Whether a tab of the on-screen Session is pinned.
+   * @param tabId - the tab to test.
+   * @returns whether the record holds its kind and content.
+   */
+  isPinned(tabId: TabId): boolean {
+    const screen = this.screen()
+    return screen !== undefined && this.isPinnedIn(screen.sessionId, tabId)
+  }
+
+  /**
+   * Whether one Session's tab is pinned, whichever Session is on screen.
+   * @internal The menu resolves against its own Session, and the public face lands here too.
+   * @param sessionId - owning Session.
+   * @param tabId - the tab to test.
+   * @returns whether the record holds its kind and content.
+   */
+  isPinnedIn(sessionId: SessionId, tabId: TabId): boolean {
+    const tab = this.adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId]?.layout.tabs[tabId]
+    return tab !== undefined && holdsPinned(this.pinnedState, tab)
+  }
+
+  /**
+   * Release every pinned tab.
+   * @returns how many tabs were released.
+   */
+  unlockAll(): number {
+    const released = this.pinnedState.tabs.length
+    this.commitPinned(clearedPinned(this.pinnedState))
+    return released
+  }
+
+  /**
+   * The pinned tabs, in the order they were pinned.
+   * @returns the validated global record's tabs.
+   */
+  pinnedTabs(): readonly PinnedTab[] {
+    return this.pinnedState.tabs
+  }
+
+  /**
+   * Keep one candidate record when it changed something, and persist it.
+   * @param next - the record the mutation produced, or undefined when nothing changed.
+   * @returns whether the record advanced.
+   */
+  private commitPinned(next: PinnedSnapshot | undefined): boolean {
+    if (next === undefined) return false
+    this.pinnedState = next
+    writePinned(browserStorage(), next)
+    return true
   }
 
   /**
