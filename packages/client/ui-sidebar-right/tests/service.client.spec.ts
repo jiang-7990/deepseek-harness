@@ -545,18 +545,29 @@ describe('SidebarRightController — layout operations', () => {
     let tabId: TabId | undefined
     instance.actions.openContent(SESSION, { kind: 'text', contentId: 'file:a', title: 'A' }, (id) => { tabId = id })
     publish()
-    const tab = instance.getSnapshot().bySession[SESSION]!.layout.tabs[tabId!]!
+    const layoutOf = () => instance.getSnapshot().bySession[SESSION]!.layout
+    const tab = layoutOf().tabs[tabId!]!
+    const paneId = layoutOf().activePaneId
     expect(controller.pinnedTabs()).toEqual([])
     expect(controller.pin(tab.id)).toBe(true)
     expect(controller.isPinned(tab.id)).toBe(true)
     expect(controller.pin(tab.id)).toBe(false)
     expect(controller.pinnedTabs()).toEqual([{ kind: tab.kind, contentId: tab.contentId, title: tab.title }])
+    // A pinned tab refuses the menu's close row and the service's close path.
+    expect(controller.menuTabs(SESSION, paneId, tab.id).close).toBe(false)
+    controller.closeIn(SESSION, tab.id)
+    expect(layoutOf().tabs[tab.id]).toBeDefined()
+    // Releasing it restores both.
     expect(controller.unpin(tab.id)).toBe(true)
     expect(controller.isPinned(tab.id)).toBe(false)
     expect(controller.unpin(tab.id)).toBe(false)
+    expect(controller.menuTabs(SESSION, paneId, tab.id).close).toBe(true)
+    // Unlocking every pin releases a re-pinned tab too.
     expect(controller.pin(tab.id)).toBe(true)
     expect(controller.unlockAll()).toBe(1)
     expect(controller.isPinned(tab.id)).toBe(false)
+    controller.closeIn(SESSION, tab.id)
+    expect(layoutOf().tabs[tab.id]).toBeUndefined()
     expect(controller.pin('missing' as TabId)).toBe(false)
   })
 

@@ -162,6 +162,8 @@ None; this package neither assembles nor sends a provider request.
 
 A tab can be pinned from its own menu; the row appears whenever that tab has a menu at all. Pins are global: one record at `dsh.layout.pinned.v1` lists up to nine tab identities (kind, content id, title) with a schema version and a revision, and every window reads it before writing. `ctx.sidebarRight.pin(tabId)`, `unpin(tabId)`, `isPinned(tabId)`, `unlockAll()` and `pinnedTabs()` are the public face; the menu resolves against the Session it opened in through the internal session-scoped variants, so a tab in a background Session pins where it lives. A damaged record, an older version, and unreadable storage all read as empty instead of blocking the column.
 
+A pinned tab also refuses closing: its menu's close row is disabled, `ctx.sidebarRight.close(tabId)` does nothing for it, and the seat's close control runs the same path, so a pinned page stays where the user put it until they unpin it.
+
 The record is the baseline a later stage applies. This release keeps and writes it; it does not yet reopen pinned tabs on its own, and it does not change how the column renders.
 
 <a id="dev-note"></a>

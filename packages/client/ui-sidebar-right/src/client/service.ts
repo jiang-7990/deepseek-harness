@@ -421,7 +421,7 @@ export class SidebarRightController implements ISidebarRight {
     const pane = surface?.layout.nodes[paneId]
     if (surface === undefined || pane?.kind !== 'pane' || !pane.tabs.includes(tabId)) return { all: [], right: [], close: false }
     const index = pane.tabs.indexOf(tabId)
-    const closeable = (id: TabId) => canCloseTab(surface, id)
+    const closeable = (id: TabId) => canCloseTab(surface, id) && !this.isPinnedIn(sessionId, id)
     return { close: closeable(tabId), all: pane.tabs.filter(id => id !== tabId && closeable(id)),
       right: pane.tabs.slice(index + 1).filter(closeable) }
   }
@@ -499,7 +499,7 @@ export class SidebarRightController implements ISidebarRight {
   closeIn(sessionId: SessionId, tabId: TabId): void {
     const actions = this.actionsFor(sessionId)
     const surface = this.adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId]
-    if (actions === undefined || surface === undefined) return
+    if (actions === undefined || surface === undefined || this.isPinnedIn(sessionId, tabId)) return
     const tab = surface.layout.tabs[tabId]
     if (tab === undefined || !canCloseTab(surface, tabId)) return
     this.removeAfterCleanup(sessionId, tab, () => { actions.closeTab(sessionId, tabId) })
@@ -855,7 +855,7 @@ export class SidebarRightController implements ISidebarRight {
    * @returns whether this current page can be removed or its sole guide pane collapsed.
    */
   canCloseTarget(target: SidebarRightTarget): boolean {
-    return this.isTargetCurrent(target) && target.tabId !== undefined
+    return this.isTargetCurrent(target) && target.tabId !== undefined && !this.isPinnedIn(target.sessionId, target.tabId)
   }
 
   /**
@@ -871,7 +871,7 @@ export class SidebarRightController implements ISidebarRight {
     const tabId = target.tabId
     const { sessionId, actions } = this.require()
     this.host.closeWithFocus(sessionId, target.paneId, () => {
-      if (canCloseTab(surface, tabId)) this.close(tabId)
+      if (canCloseTab(surface, tabId) && !this.isPinnedIn(sessionId, tabId)) this.close(tabId)
       else actions.setExpanded(sessionId, false)
     })
     return 'closed'

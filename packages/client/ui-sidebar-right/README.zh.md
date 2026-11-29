@@ -162,6 +162,8 @@ root 作用域的 `sidebar.right.tab.guide.actions` list 有注册项时，引�
 
 标签页可以在自己的菜单里固定；只要该标签页有菜单，这一行就会出现。固定是全局的：`dsh.layout.pinned.v1` 一条记录最多列出九个标签页身份（kind、内容 id、标题），带 schema 版本与 revision，同源窗口写入前先读。公开面是 `ctx.sidebarRight.pin(tabId)`、`unpin(tabId)`、`isPinned(tabId)`、`unlockAll()` 与 `pinnedTabs()`；菜单通过会话作用域的内部变体作用于它打开时所处的会话，因此在后台会话里固定，会落到那个会话的标签页上。损坏的记录、旧版本与不可读的存储都读作空记录，不会阻断整列。
 
+固定的标签页同时拒绝关闭：它菜单里的关闭行被禁用，`ctx.sidebarRight.close(tabId)` 对它不起作用，座位上的关闭控件走同一条路径，所以被固定的页面会留在用户放的位置，直到用户取消固定。
+
 这条记录是后续阶段应用的基准。本版本负责保存与写入，还不会自行把固定的标签页重新打开，也不改变整列的渲染方式。
 
 <a id="dev-note"></a>
