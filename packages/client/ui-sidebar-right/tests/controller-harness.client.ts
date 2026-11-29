@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { LayoutState, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import type { RightbarSide } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { createSidebarRightController } from '../src/client/service.ts'
 import { SidebarRightTabRegistry } from '../src/client/tab-registry.ts'
 import { createSidebarRightStore } from '../src/client/stores.ts'
@@ -19,7 +20,7 @@ export const SESSION = 's-test' as SessionId
 const t = ((key: string) => key) as Parameters<typeof guideDefinition>[0]
 
 /** Construct a controller without publishing its Session or creating its surface. */
-export function controllerHarness() {
+export function controllerHarness(options: { applyLayoutSide?: (side: RightbarSide) => void } = {}) {
   const tabs = new SidebarRightTabRegistry(new Context())
   tabs.register(guideDefinition(t))
   tabs.register({
@@ -31,6 +32,7 @@ export function controllerHarness() {
     autoFullscreen: () => false,
     openWithFocus: (_sessionId, open) => { open() },
     closeWithFocus: (_sessionId, _paneId, close) => { close() },
+    applyLayoutSide: options.applyLayoutSide ?? (() => {}),
   })
   const instance = createSidebarRightStore(() => ({ kind: 'guide', title: 'seed' })).create()
   const unadopt = adopt(SESSION, instance)

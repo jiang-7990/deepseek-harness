@@ -69,7 +69,7 @@ async function boot(shortcuts: Partial<Shortcuts> = {}) {
     }),
   }
   const layout = {
-    openRightbar: vi.fn(), closeRightbar: vi.fn(),
+    openRightbar: vi.fn(), closeRightbar: vi.fn(), setRightbarSide: vi.fn(),
     panelInfo: createSnapshotStore<{ activePanelId: string | null }>({ activePanelId: null }),
   }
   const current = createSnapshotStore<{ key: SessionId | undefined }>({ key: undefined })
@@ -103,6 +103,22 @@ async function boot(shortcuts: Partial<Shortcuts> = {}) {
 describe('ui-sidebar-right apply', () => {
   it('keeps the host Loader entry inert', () => {
     expect(hostApply).not.toThrow()
+  })
+
+  it('docks the frame on the side the global record names as the plugin starts', async () => {
+    const storage: Storage = {
+      getItem: () => JSON.stringify({ version: 1, revision: 2, side: 'left', tabs: [] }),
+      setItem: () => {},
+      removeItem: () => {},
+      clear: () => {},
+      key: () => null,
+      length: 0,
+    }
+    vi.stubGlobal('localStorage', storage)
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const { ctx, layout } = await boot()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    expect(layout.setRightbarSide).toHaveBeenCalledExactlyOnceWith('left')
   })
 
   it('routes native close through the shortcut service and contains bridge rejections', async () => {

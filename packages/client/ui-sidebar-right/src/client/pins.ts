@@ -2,11 +2,13 @@
  * The global pinned-tab record.
  *
  * Pins outlive every Session: one record in local storage lists the tabs a user
- * wants in the right Sidebar whatever conversation is on screen. The record is
- * validated on every read, so a damaged value is ignored rather than seeded back
- * into the panel state, and every write bumps a revision other windows can read.
+ * wants in the right Sidebar whatever conversation is on screen, and the side of
+ * the conversation that column docks on. The record is validated on every read,
+ * so a damaged value is ignored rather than seeded back into the panel state,
+ * and every change bumps a revision other windows can read.
  */
 import { z } from 'zod'
+import type { RightbarSide } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 
 /** Storage key of the global record. */
@@ -24,6 +26,9 @@ const pinnedTab = z.object({
 const record = z.object({
   version: z.literal(1),
   revision: z.int().nonnegative(),
+  // Absent on records written before the column could dock on the left; those
+  // keep their meaning as a right-docked column.
+  side: z.enum(['left', 'right']).optional(),
   tabs: z.array(pinnedTab).max(MAX_PINNED_TABS),
 })
 
@@ -34,13 +39,15 @@ export type PinnedTab = z.infer<typeof pinnedTab>
 export interface PinnedSnapshot {
   /** Monotonic write counter, for cross-window comparisons. */
   readonly revision: number
+  /** Side of the conversation the docked column sits on; read as `right` when the record predates the field. */
+  readonly side: RightbarSide
   /** Pinned tabs in the order they were pinned. */
   readonly tabs: readonly PinnedTab[]
 }
 
 /** The empty record a missing or damaged key resolves to. */
 function emptyPinned(): PinnedSnapshot {
-  return { revision: 0, tabs: [] }
+  return { revision: 0, side: 'right', tabs: [] }
 }
 
 /**
@@ -63,7 +70,7 @@ export function readPinned(storage: Storage | undefined): PinnedSnapshot {
   if (raw === null) return emptyPinned()
   try {
     const parsed = record.parse(JSON.parse(raw))
-    return { revision: parsed.revision, tabs: parsed.tabs }
+    return { revision: parsed.revision, side: parsed.side ?? 'right', tabs: parsed.tabs }
   } catch (_invalidRecord) {
     return emptyPinned()
   }
@@ -87,7 +94,7 @@ export function holdsPinned(snapshot: PinnedSnapshot, tab: Pick<TabRecord, 'kind
  */
 export function withPinned(snapshot: PinnedSnapshot, tab: PinnedTab): PinnedSnapshot | undefined {
   if (holdsPinned(snapshot, tab) || snapshot.tabs.length >= MAX_PINNED_TABS) return undefined
-  return { revision: snapshot.revision + 1, tabs: [...snapshot.tabs, tab] }
+  return { revision: snapshot.revision + 1, side: snapshot.side, tabs: [...snapshot.tabs, tab] }
 }
 
 /**
@@ -100,6 +107,7 @@ export function withoutPinned(snapshot: PinnedSnapshot, tab: Pick<TabRecord, 'ki
   if (!holdsPinned(snapshot, tab)) return undefined
   return {
     revision: snapshot.revision + 1,
+    side: snapshot.side,
     tabs: snapshot.tabs.filter(entry => entry.kind !== tab.kind || entry.contentId !== tab.contentId),
   }
 }
@@ -110,7 +118,17 @@ export function withoutPinned(snapshot: PinnedSnapshot, tab: Pick<TabRecord, 'ki
  * @returns the cleared record, or undefined when it was already empty.
  */
 export function clearedPinned(snapshot: PinnedSnapshot): PinnedSnapshot | undefined {
-  return snapshot.tabs.length === 0 ? undefined : { revision: snapshot.revision + 1, tabs: [] }
+  return snapshot.tabs.length === 0 ? undefined : { revision: snapshot.revision + 1, side: snapshot.side, tabs: [] }
+}
+
+/**
+ * The record docked on one side, keeping its tabs.
+ * @param snapshot - the record to re-side.
+ * @param side - the side of the conversation the column should dock on.
+ * @returns the new record, or the same record when it already names that side.
+ */
+export function withPinnedSide(snapshot: PinnedSnapshot, side: RightbarSide): PinnedSnapshot {
+  return snapshot.side === side ? snapshot : { revision: snapshot.revision + 1, side, tabs: snapshot.tabs }
 }
 
 /**

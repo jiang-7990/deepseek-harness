@@ -113,6 +113,7 @@ describe('ui-plan browser apply', () => {
       autoFullscreen: () => false,
       openWithFocus: (_sessionId, open) => { open() },
       closeWithFocus: (_sessionId, _paneId, close) => { close() },
+      applyLayoutSide: () => {},
     })
     const release = adopt(parent, store)
     store.actions.open(parent)

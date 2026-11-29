@@ -40,9 +40,10 @@ import type { FloatRect, LayoutState, PaneId, TabId, TabRecord } from '@deepseek
 import { activeDockPaneId, canSplit, findContentTab, findPaneContentTab, dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { SIDEBAR_MAX_DOCKED_PANES } from './dock-policy.ts'
 import {
-  clearedPinned, holdsPinned, readPinned, withPinned, withoutPinned, writePinned,
+  clearedPinned, holdsPinned, readPinned, withPinned, withPinnedSide, withoutPinned, writePinned,
   type PinnedSnapshot, type PinnedTab,
 } from './pins.ts'
+import type { RightbarSide } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarRightNavigationParams, SidebarRightResourceParams, SidebarRightTabParamsFor, SidebarRightTabParamsMap } from './contract/params.ts'
@@ -157,7 +158,7 @@ export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin:
   }
 }
 
-/** What the controller needs from the page around it: the viewport rule and focus continuity. */
+/** What the controller needs from the page around it: the viewport rule, focus continuity, and the frame's docking side. */
 export interface SidebarRightHost {
   /**
    * Whether the viewport is narrow enough that an expanded panel is presented fullscreen.
@@ -177,6 +178,27 @@ export interface SidebarRightHost {
    * @param close - the synchronous cleanup and removal.
    */
   readonly closeWithFocus: (sessionId: SessionId, paneId: PaneId, close: () => void) => void
+  /**
+   * Dock the frame's right column on one side of the conversation.
+   * @param side - the side to dock on.
+   */
+  readonly applyLayoutSide: (side: RightbarSide) => void
+}
+
+/**
+ * Dock the frame's right column on the side the global pinned record names.
+ *
+ * The plugin runs this when it loads and whenever it adopts a Session's store,
+ * so a window that opens later, or changes Sessions, shows the column where the
+ * record says.
+ * @param controller - the controller holding the record.
+ * @param frame - the frame's docking-side action.
+ */
+export function alignLayoutSide(
+  controller: Pick<SidebarRightController, 'layoutSide'>,
+  frame: { setRightbarSide(side: RightbarSide): void },
+): void {
+  frame.setRightbarSide(controller.layoutSide())
 }
 
 /** Where an open lands; every field is optional and the defaults are the common case. */
@@ -255,6 +277,12 @@ export interface SidebarRightFlash {
 
 /** Synchronous close/replacement hook; resource owners retain any background cleanup. */
 export type SidebarRightCloseHandler = (sessionId: SessionId, tab: TabRecord) => void
+
+/** How many docked panes a layout preset aims for. */
+export type SidebarRightPreset = 'one' | 'two' | 'three'
+
+/** The docked-pane count each preset names. */
+const PRESET_DOCKED_PANES: Record<SidebarRightPreset, number> = { one: 1, two: 2, three: 3 }
 
 /** The outward right-Sidebar face (`ctx.sidebarRight`). */
 export interface ISidebarRight {
@@ -344,6 +372,35 @@ export interface ISidebarRight {
    * @returns the validated global record's tabs.
    */
   pinnedTabs(): readonly PinnedTab[]
+  /**
+   * The docking side the global pinned record holds.
+   *
+   * This is the side the frame docks the column on; a record written before the
+   * field existed reads as `right`.
+   * @returns the recorded side.
+   */
+  layoutSide(): RightbarSide
+  /**
+   * Dock the frame's right column on one side and persist that choice in the
+   * global pinned record. The record is written even when the side is
+   * unchanged, so a record created before the field existed gains it.
+   * @param side - the side to dock on.
+   */
+  setLayoutSide(side: RightbarSide): void
+  /**
+   * Shape the on-screen Session's docked grid to a preset and refill its pinned
+   * tabs.
+   *
+   * The column expands first. Missing docked panes are split in through the
+   * strip's own action; surplus panes are emptied through the ordinary close
+   * path so the settle rule merges them away. A pinned tab is never closed: a
+   * surplus pane still holding one stays, so the preset reaches the closest
+   * state it can and stops instead of retrying. The current docking side is kept
+   * and written to the global record, and one fresh pinned round opens every
+   * pinned tab the Session still lacks.
+   * @param preset - the docked-pane count to aim for.
+   */
+  applyPreset(preset: SidebarRightPreset): void
   /**
    * Whether the column is currently showing its panel.
    * @returns `true` while expanded; `false` while collapsed to its rail.
@@ -781,6 +838,99 @@ export class SidebarRightController implements ISidebarRight {
    */
   pinnedTabs(): readonly PinnedTab[] {
     return this.pinnedState.tabs
+  }
+
+  /**
+   * The docking side the global pinned record holds.
+   * @returns the recorded side; `right` for a record written before the field existed.
+   */
+  layoutSide(): RightbarSide {
+    return this.pinnedState.side
+  }
+
+  /**
+   * Dock the frame's right column on one side and persist that choice in the
+   * global pinned record. A record created before the field existed gains it on
+   * the first write.
+   * @param side - the side to dock on.
+   */
+  setLayoutSide(side: RightbarSide): void {
+    this.pinnedState = withPinnedSide(this.pinnedState, side)
+    writePinned(browserStorage(), this.pinnedState)
+    this.host.applyLayoutSide(side)
+  }
+
+  /**
+   * Shape the on-screen Session's docked grid to a preset and refill its pinned
+   * tabs.
+   *
+   * The column expands first: an expanded empty column is seeded, and a split
+   * refuses an empty pane. Missing panes are added through {@link split}.
+   * Surplus panes are emptied through the ordinary close path so the settle
+   * rule merges them away, and a pinned tab is never closed. A pane that still
+   * holds a pinned tab therefore stays, so a preset reaches the closest state it
+   * can and stops rather than retrying. The current side is kept and written to
+   * the global record, and one fresh pinned round opens every pinned tab the
+   * Session still lacks.
+   * @param preset - the docked-pane count to aim for.
+   */
+  applyPreset(preset: SidebarRightPreset): void {
+    const { sessionId, actions } = this.require()
+    const target = PRESET_DOCKED_PANES[preset]
+    actions.setExpanded(sessionId, true)
+    this.padDockedPanes(target)
+    this.closeSurplusPanes(sessionId, target)
+    this.setLayoutSide(this.layoutSide())
+    const adoption = this.adopted.get(sessionId)
+    if (adoption !== undefined) adoption.attempted.clear()
+    this.reopenPinnedIn(sessionId)
+  }
+
+  /**
+   * Split panes in until the docked grid holds `target` panes.
+   * @param target - the docked-pane count to reach.
+   */
+  private padDockedPanes(target: number): void {
+    for (;;) {
+      const layout = this.mountedSurface()?.layout
+      if (layout === undefined || dockPaneIds(layout).length >= target) return
+      if (this.split() === undefined) return
+    }
+  }
+
+  /**
+   * Empty the docked panes beyond `target` through the ordinary close path, so
+   * the settle rule merges each emptied pane away.
+   *
+   * Each surplus tab is attempted once. Pinned tabs and tabs the product may not
+   * close are skipped; when no surplus tab closes, the grid keeps the panes it
+   * has and the caller stops there.
+   * @param sessionId - the on-screen Session.
+   * @param target - the docked-pane count to leave.
+   */
+  private closeSurplusPanes(sessionId: SessionId, target: number): void {
+    const attempted = new Set<TabId>()
+    for (;;) {
+      const surface = this.adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId]
+      if (surface === undefined) return
+      const panes = dockPaneIds(surface.layout)
+      if (panes.length <= target) return
+      let closed = false
+      for (const paneId of panes.slice(target)) {
+        const surplus = getPane(surface.layout, paneId).tabs.find(tabId => !attempted.has(tabId))
+        if (surplus === undefined) continue
+        attempted.add(surplus)
+        if (this.isPinnedIn(sessionId, surplus) || !canCloseTab(surface, surplus)) continue
+        try {
+          this.closeIn(sessionId, surplus)
+          closed = true
+        } catch (error) {
+          console.error(`Sidebar preset close failed for "${surplus}":`, error)
+        }
+        break
+      }
+      if (!closed) return
+    }
   }
 
   /**

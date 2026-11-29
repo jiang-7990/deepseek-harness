@@ -12,7 +12,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PaneId, TabId, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import type { SidebarRightCloseHandler } from '../src/client/service.ts'
+import { alignLayoutSide, type SidebarRightCloseHandler } from '../src/client/service.ts'
+import { PINNED_TABS_KEY } from '../src/client/pins.ts'
 import { createSidebarRightStore } from '../src/client/stores.ts'
 import { SIDEBAR_MAX_DOCKED_PANES } from '../src/client/dock-policy.ts'
 import { controllerHarness as harness, SESSION } from './controller-harness.client.ts'
@@ -75,6 +76,7 @@ describe('SidebarRightController — opening', () => {
     expect(() => { controller.toggleExpanded() }).toThrow('no session surface is mounted')
     expect(() => { controller.focus('tab1' as TabId) }).toThrow('no session surface is mounted')
     expect(() => { controller.split() }).toThrow('no session surface is mounted')
+    expect(() => { controller.applyPreset('two') }).toThrow('no session surface is mounted')
     expect(() => { controller.float('tab1' as TabId) }).toThrow('no session surface is mounted')
     expect(() => { controller.dock('pane1' as PaneId) }).toThrow('no session surface is mounted')
   })
@@ -1155,6 +1157,125 @@ describe('SidebarRightController — flashing a reveal', () => {
     const next = h.controller.flashOf(SESSION)
     expect(next).not.toBe(flashes)
     expect(next.getSnapshot()).toBeUndefined()
+  })
+})
+
+describe('SidebarRightController — docking side and layout presets', () => {
+  /** A storage double backed by a map. */
+  function memory(): Storage {
+    const entries = new Map<string, string>()
+    return {
+      getItem: key => entries.get(key) ?? null,
+      setItem: (key, value) => { entries.set(key, value) },
+      removeItem: (key) => { entries.delete(key) },
+      clear: () => { entries.clear() },
+      key: index => [...entries.keys()][index] ?? null,
+      get length() { return entries.size },
+    }
+  }
+
+  /** Run against a global record holding these bytes. */
+  function withRecord(record: unknown, run: () => void): void {
+    const storage = memory()
+    storage.setItem(PINNED_TABS_KEY, JSON.stringify(record))
+    vi.stubGlobal('localStorage', storage)
+    try { run() } finally { vi.unstubAllGlobals() }
+  }
+
+  it('docks the frame on the side the global record names when the column starts', () => {
+    withRecord({ version: 1, revision: 2, side: 'left', tabs: [] }, () => {
+      const frame = { setRightbarSide: vi.fn() }
+      alignLayoutSide(harness().controller, frame)
+      expect(frame.setRightbarSide).toHaveBeenCalledWith('left')
+    })
+  })
+
+  it('reads a record without a side as right, and persists a side change through the frame', () => {
+    withRecord({ version: 1, revision: 3, tabs: [] }, () => {
+      const frame = vi.fn()
+      const h = harness({ applyLayoutSide: frame })
+      expect(h.controller.layoutSide()).toBe('right')
+      h.controller.setLayoutSide('left')
+      expect(frame).toHaveBeenLastCalledWith('left')
+      expect(h.controller.layoutSide()).toBe('left')
+      expect(JSON.parse(localStorage.getItem(PINNED_TABS_KEY)!)).toMatchObject({ revision: 4, side: 'left' })
+    })
+  })
+
+  it('adds the missing docked panes for each preset and seeds them', () => {
+    const h = harness()
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.controller.applyPreset('two')
+    expect(dockPaneIds(h.layout())).toHaveLength(2)
+    h.controller.applyPreset('three')
+    expect(dockPaneIds(h.layout())).toHaveLength(3)
+    // Each split seeds its new pane with the default page.
+    expect(h.titles().filter(title => title === 'seed')).toHaveLength(SIDEBAR_MAX_DOCKED_PANES)
+    expect(h.layout().expanded).toBe(true)
+  })
+
+  it('stops at the panes a room rule allows instead of retrying a split', () => {
+    const h = harness()
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.room.allowed = false
+    h.controller.applyPreset('three')
+    expect(dockPaneIds(h.layout())).toHaveLength(1)
+  })
+
+  it('closes surplus panes back to the preset, and never closes a pinned tab', () => {
+    const h = harness()
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.controller.applyPreset('three')
+    const third = dockPaneIds(h.layout()).at(-1)!
+    let pinned: TabId | undefined
+    h.instance.actions.openContent(SESSION, {
+      kind: 'text', contentId: 'dsh-resource://file/session/s-test/pinned.txt', title: 'pinned.txt', paneId: third,
+    }, (id) => { pinned = id })
+    if (pinned === undefined) throw new Error('expected the pinned tab')
+    h.controller.pinIn(SESSION, pinned)
+    // The pinned pane cannot merge away, so the preset stops with it in the grid.
+    h.controller.applyPreset('one')
+    expect(dockPaneIds(h.layout())).toHaveLength(2)
+    expect(h.layout().tabs[pinned]).toBeDefined()
+    expect(h.controller.isPinnedIn(SESSION, pinned)).toBe(true)
+    // Released, the same preset reaches its target.
+    h.controller.unpinIn(SESSION, pinned)
+    h.controller.applyPreset('one')
+    expect(dockPaneIds(h.layout())).toHaveLength(1)
+    expect(h.layout().tabs[pinned]).toBeUndefined()
+    expect(h.titles()).toEqual(['seed'])
+  })
+
+  it('keeps the current side when a preset runs, and records it on a record that predates the field', () => {
+    withRecord({ version: 1, revision: 1, tabs: [] }, () => {
+      const frame = vi.fn()
+      const h = harness({ applyLayoutSide: frame })
+      h.instance.actions.open(SESSION)
+      h.expand()
+      h.publish()
+      h.controller.setLayoutSide('left')
+      h.controller.applyPreset('three')
+      expect(h.controller.layoutSide()).toBe('left')
+      expect(JSON.parse(localStorage.getItem(PINNED_TABS_KEY)!)).toMatchObject({ side: 'left' })
+      expect(frame).toHaveBeenLastCalledWith('left')
+    })
+  })
+
+  it('writes the side a preset keeps back to a record that predates the field', () => {
+    withRecord({ version: 1, revision: 1, tabs: [] }, () => {
+      const h = harness()
+      h.instance.actions.open(SESSION)
+      h.expand()
+      h.publish()
+      h.controller.applyPreset('one')
+      expect(JSON.parse(localStorage.getItem(PINNED_TABS_KEY)!)).toMatchObject({ revision: 1, side: 'right' })
+    })
   })
 })
 

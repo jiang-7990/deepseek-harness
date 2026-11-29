@@ -43,7 +43,7 @@ import { RightbarSeat, type SidebarRightInjected } from './shell/SidebarRight.ts
 import { closeWithPaneFocus, openWithPaneFocus } from './shell/close-focus.ts'
 import { RightbarRoot, type RightbarRootInjected } from './shell/RightbarRoot.tsx'
 import { SidebarSessionViews } from './session-views.ts'
-import { createSidebarRightController, type SidebarRightController } from './service.ts'
+import { alignLayoutSide, createSidebarRightController, type SidebarRightController } from './service.ts'
 import { SidebarRightTabRegistry } from './tab-registry.ts'
 import { createSidebarRightStore } from './stores.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
@@ -60,7 +60,7 @@ export type { ExpandButtonProps } from './shell/ExpandButton.tsx'
 export type { SidebarRightState, SurfaceState } from './stores.ts'
 export type {
   ISidebarRight, SidebarRightOpenContentOptions, SidebarRightOpenResourceOptions, SidebarRightOpenTabOptions,
-  SidebarRightPlacement, SidebarRightCloseHandler, SurfaceActions,
+  SidebarRightPlacement, SidebarRightCloseHandler, SidebarRightPreset, SurfaceActions,
 } from './service.ts'
 export type {
   SidebarRightGuideBox, SidebarRightGuideEntry, SidebarRightTabClaim, SidebarRightTabDefinition,
@@ -136,8 +136,13 @@ export function apply(ctx: ClientContext): void {
       autoFullscreen: () => autoFullscreen,
       openWithFocus: (sessionId, open) => { openWithPaneFocus(document, sessionId, open) },
       closeWithFocus: (sessionId, paneId, close) => { closeWithPaneFocus(document, sessionId, paneId, close) },
+      applyLayoutSide: (side) => { layout.setRightbarSide(side) },
     },
   )
+  // The frame docks the column on the side the global record names, before any
+  // Session renders. This is the product's authority for that preference, so
+  // each adoption applies it again in case anything else moved the frame.
+  alignLayoutSide(controller, layout)
   ctx.effect(() => ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
     name: 'contextMenu.icon', key: 'sidebar.close',
   }, IconCloseOutlineRegular)), 'sidebar: menu icon')
@@ -223,6 +228,9 @@ export function apply(ctx: ClientContext): void {
           const sessionId = scopeKey as SessionId
           adoptions.get(sessionId)?.()
           adoptions.set(sessionId, adopt(sessionId, instance))
+          // Adoption is where a window first sees this Session, so it is also
+          // where the recorded docking side is applied again.
+          alignLayoutSide(controller, layout)
         }
         return { ...instance, clearPersisted() {
           instance.clearPersisted()
