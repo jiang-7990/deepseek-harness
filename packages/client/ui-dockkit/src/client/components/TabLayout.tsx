@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject, ReactNode } from 'react'
 import clsx from 'clsx'
 import type { DockIntents } from '../contract/adapter.ts'
-import type { LayoutState, PaneId, PaneNode, TabId, TabRecord } from '../contract/types.ts'
+import type { LayoutState, NodeId, PaneId, PaneNode, SplitId, TabId, TabRecord } from '../contract/types.ts'
 import { findTabPane, floatRect, getNode, getPane } from '../engine/tree.ts'
 import type { SizePreview } from './PaneTree.tsx'
 import type { PaneCallbacks } from './render.ts'
@@ -111,11 +111,70 @@ function TabHost({ state, callbacks, intents, tab, pane, column, floats, focusRe
   )
 }
 
+/** One docked pane's track in the horizontal grid. */
+interface DockedLeaf {
+  readonly paneId: PaneId
+  /** Track start as a fraction of the docked width. */
+  readonly start: number
+  /** Track width as a fraction of the docked width. */
+  readonly size: number
+}
+
+/** The divider between two adjacent leaves, and the split whose sizes it edits. */
+interface DockedDivider {
+  readonly splitId: SplitId
+  /** Child boundary inside that split, which the resize gesture addresses. */
+  readonly index: number
+  /** Divider track ordinal across the whole docked grid. */
+  readonly column: number
+}
+
+/** The docked tree flattened into horizontal tracks and the dividers between them. */
+interface DockedGrid {
+  readonly leaves: readonly DockedLeaf[]
+  readonly dividers: readonly DockedDivider[]
+}
+
 /**
- * One or two horizontal panes; CSS resolves content sizes from track fractions.
+ * Flatten the docked tree into the horizontal tracks the grid draws.
+ *
+ * Every split in the docked tree is horizontal, so a nested tree still reads as
+ * one row of tracks: each child's fractions are scaled by its parent's. A
+ * divider belongs to the split it resizes, so a nested split keeps its own
+ * gesture even though its track is positioned by the flattened order.
+ * @param state - committed layout.
+ * @param preview - in-flight divider sizes, applied to the split being dragged.
+ * @returns leaves in visual order and the dividers between them.
+ */
+function dockedGrid(state: LayoutState, preview: SizePreview | undefined): DockedGrid {
+  const leaves: DockedLeaf[] = []
+  const dividers: DockedDivider[] = []
+  const walk = (id: NodeId, start: number, span: number): void => {
+    const node = getNode(state, id)
+    if (node.kind === 'pane') {
+      leaves.push({ paneId: node.id, start, size: span })
+      return
+    }
+    if (node.axis !== 'row') throw new Error('DockLayout requires horizontal docked splits')
+    const sizes = preview?.splitId === node.id ? preview.sizes : node.sizes
+    let offset = 0
+    node.children.forEach((child, index) => {
+      if (index > 0) {
+        dividers.push({ splitId: node.id, index: index - 1, column: dividers.length })
+      }
+      const size = sizes[index]!
+      walk(child, start + offset, span * size)
+      offset += size
+    })
+  }
+  walk(state.rootId, 0, 1)
+  return { leaves, dividers }
+}
+
+/**
+ * Every docked pane in one horizontal Grid; CSS resolves content sizes from track fractions.
  * @param props - committed layout, gesture preview and body retention policy.
  * @returns stable tab containers, including floating tabs.
- * @throws if the docked tree is not one pane or two horizontal panes.
  */
 export function TabLayout(props: LayoutProps): ReactNode {
   const { state, callbacks, preview } = props
@@ -132,13 +191,10 @@ export function TabLayout(props: LayoutProps): ReactNode {
     },
   }
   const root = getNode(state, state.rootId)
-  if (root.kind === 'split' && (root.axis !== 'row' || root.children.length !== 2)) {
-    throw new Error('DockLayout requires one pane or two horizontally split panes')
-  }
-  const panes = root.kind === 'pane' ? [root] : root.children.map(id => getPane(state, id))
-  const sizes = root.kind === 'split' ? preview?.splitId === root.id ? preview.sizes : root.sizes : [1]
+  const { leaves, dividers } = dockedGrid(state, preview)
+  const panes = leaves.map(leaf => getPane(state, leaf.paneId))
   const floats = useFloatGestures(state, props.intents)
-  const columns = sizes.map(size => `minmax(0, ${size}fr)`).join(' 0px ')
+  const columns = leaves.map(leaf => `minmax(0, ${leaf.size}fr)`).join(' 0px ')
   return (
     <div className={css.tabLayout} data-dockkit-split={root.kind === 'split' ? root.id : undefined}
       style={{ gridTemplateColumns: columns }}>
@@ -153,9 +209,11 @@ export function TabLayout(props: LayoutProps): ReactNode {
           <TabPanel state={state} pane={pane} callbacks={callbacks} />
         </div>
       ))}
-      {root.kind === 'split' && <div className={clsx(css.divider, css.tabLayoutDivider)}
-        data-dockkit-divider={`${root.id}:0`} style={{ gridColumn: 2, gridRow: 1 }}
-        onPointerDown={(event) => { callbacks.onDividerPressed(root.id, 0, event) }} />}
+      {dividers.map(divider => (
+        <div key={`${divider.splitId}:${divider.index}`} className={clsx(css.divider, css.tabLayoutDivider)}
+          data-dockkit-divider={`${divider.splitId}:${divider.index}`} style={{ gridColumn: divider.column * 2 + 2, gridRow: 1 }}
+          onPointerDown={(event) => { callbacks.onDividerPressed(divider.splitId, divider.index, event) }} />
+      ))}
     </div>
   )
 }

@@ -43,6 +43,11 @@ it.each([
     ...splitLayout.nodes, pane5: { ...otherPane, id: 'pane5' }, pane6: { ...otherPane, id: 'pane6' },
     split3: { ...split, children: ['pane1', 'pane4', 'pane5', 'pane6'], sizes: [0.25, 0.25, 0.25, 0.25] },
   } } }],
+  ['nested split', { minted: 6, layout: { ...splitLayout, nodes: {
+    ...splitLayout.nodes, pane6: { ...otherPane, id: 'pane6' },
+    split3: { ...split, children: ['pane1', 'split5'] },
+    split5: { ...split, id: 'split5', children: ['pane4', 'pane6'] },
+  } } }],
 
   ['split as active pane', { minted: 4, layout: { ...splitLayout, activePaneId: 'split3' } }],
   ['floating split', { minted: 4, layout: { ...splitLayout, floats: ['split3'] } }],
@@ -60,8 +65,7 @@ it.each([
 it('adopts a three-pane horizontal split from storage', () => {
   const threePane = { minted: 5, layout: { ...splitLayout, nodes: {
     ...splitLayout.nodes, pane5: { ...otherPane, id: 'pane5' },
-    split3: { ...split, children: ['pane1', 'split5'] },
-    split5: { ...split, id: 'split5', children: ['pane4', 'pane5'] },
+    split3: { ...split, children: ['pane1', 'pane4', 'pane5'], sizes: [0.34, 0.33, 0.33] },
   } } }
   localStorage.setItem(key, JSON.stringify({ bySession: { [session]: threePane } }))
   const restored = readSidebarLayout(session)

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { TabLayout } from '../src/client/components/TabLayout.tsx'
 import { DockController } from '../src/client/engine/controller.ts'
-import { getNode, getPane } from '../src/client/engine/tree.ts'
+import { dockPaneIds, getNode, getPane } from '../src/client/engine/tree.ts'
 import type { PaneCallbacks } from '../src/client/components/render.ts'
 import type { TabId } from '../src/client/contract/types.ts'
 import { followPointer } from '../src/client/components/pointer.ts'
@@ -21,7 +21,7 @@ function mounted(controller = seededController(), options: Partial<ComponentProp
     dropTarget: undefined, draggingTabId: undefined, labels: TEST_LABELS,
     renderTab: tab => <input data-body={tab.id} defaultValue={tab.title} />,
     renderTabTitle: undefined, renderTabMenuItems: undefined,
-    chromePaneId: getPane(controller.getSnapshot().state, controller.getSnapshot().state.rootId).id,
+    chromePaneId: dockPaneIds(controller.getSnapshot().state)[0]!,
     chrome: undefined,
   }
   const props = () => ({ state: controller.getSnapshot().state, callbacks, intents: controller, preview: undefined, ...options })
@@ -271,17 +271,36 @@ it('renders an empty pane and rejects unsupported docked trees', () => {
   if (root.kind !== 'split') throw new Error('expected a split')
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const suppress = (event: ErrorEvent): void => {
-    if (event.error instanceof Error && event.error.message === 'DockLayout requires one pane or two horizontally split panes') {
+    if (event.error instanceof Error && event.error.message === 'DockLayout requires horizontal docked splits') {
       event.preventDefault()
     }
   }
   window.addEventListener('error', suppress)
   try {
     expect(() =>{  h.redraw({ state: { ...state, nodes: { ...state.nodes, [root.id]: { ...root, axis: 'column' } } } }) })
-      .toThrow('two horizontally split panes')
+      .toThrow('horizontal docked splits')
   } finally {
     window.removeEventListener('error', suppress)
   }
+})
+
+it('renders a three-pane root split with one divider per boundary', () => {
+  const controller = seededController()
+  controller.openContent({ kind: 'file', contentId: 'file:a', title: 'A' })
+  controller.setExpanded(true)
+  controller.splitPane()
+  controller.splitPane()
+  const h = mounted(controller)
+  const state = controller.getSnapshot().state
+  const root = getNode(state, state.rootId)
+  if (root.kind !== 'split') throw new Error('expected a split')
+  expect(root.children).toHaveLength(3)
+  const dividers = [...h.view.container.querySelectorAll<HTMLElement>('[data-dockkit-divider]')]
+  expect(dividers).toHaveLength(2)
+  expect(dividers.map(divider => divider.getAttribute('data-dockkit-divider'))).toEqual([`${root.id}:0`, `${root.id}:1`])
+  expect(h.view.container.querySelectorAll('[data-dockkit-pane]')).toHaveLength(3)
+  fireEvent.pointerDown(dividers[1]!, { pointerId: 3, clientX: 12 })
+  expect(h.callbacks.onDividerPressed).toHaveBeenCalledWith(root.id, 1, expect.anything())
 })
 
 it('keeps a superseding gesture marker when an older follower detaches', () => {
