@@ -165,11 +165,11 @@ describe('TabDomain — a tab\'s own actions', () => {
     const leftPane = getPane(current(), left).id
     const rightPane = getPane(current(), right).id
     occurrence.tabActions.openResource('dsh-resource://file/session/s-one/b.txt')
-    expect(navigator.openResourceIn).toHaveBeenLastCalledWith(SESSION, 'dsh-resource://file/session/s-one/b.txt', { paneId: leftPane })
+    expect(navigator.openResourceIn).toHaveBeenLastCalledWith(SESSION, 'dsh-resource://file/session/s-one/b.txt', {}, leftPane)
     controller.placeTab(tabId, rightPane, 0)
     domain.sync(SESSION, current())
     occurrence.tabActions.openResource('dsh-resource://file/session/s-one/b.txt', { params: { line: 1 } })
-    expect(navigator.openResourceIn).toHaveBeenLastCalledWith(SESSION, 'dsh-resource://file/session/s-one/b.txt', { paneId: rightPane, params: { line: 1 } })
+    expect(navigator.openResourceIn).toHaveBeenLastCalledWith(SESSION, 'dsh-resource://file/session/s-one/b.txt', { params: { line: 1 } }, rightPane)
     // The caller's pane wins over the default.
     occurrence.tabActions.openResource('dsh-resource://file/session/s-one/b.txt', { paneId: leftPane })
     expect(navigator.openResourceIn).toHaveBeenLastCalledWith(SESSION, 'dsh-resource://file/session/s-one/b.txt', { paneId: leftPane })
@@ -209,7 +209,8 @@ describe('TabDomain — a tab\'s own actions', () => {
     expect(navigator.openResourceIn).toHaveBeenLastCalledWith(
       SESSION,
       'dsh-resource://file/session/s-one/a.txt',
-      { paneId: current().rootId, preferNewPane: true, revealIfOpened: false },
+      { preferNewPane: true, revealIfOpened: false },
+      current().rootId,
     )
   })
 

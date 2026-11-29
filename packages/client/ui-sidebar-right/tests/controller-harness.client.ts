@@ -33,7 +33,7 @@ export function controllerHarness(options: { applyLayoutSide?: (side: RightbarSi
     openWithFocus: (_sessionId, open) => { open() },
     closeWithFocus: (_sessionId, _paneId, close) => { close() },
     applyLayoutSide: options.applyLayoutSide ?? (() => {}),
-  })
+  }, { noticeText: () => 'No room in the Sidebar; close a page first' })
   const instance = createSidebarRightStore(() => ({ kind: 'guide', title: 'seed' })).create()
   const unadopt = adopt(SESSION, instance)
   const layout = (): LayoutState => {

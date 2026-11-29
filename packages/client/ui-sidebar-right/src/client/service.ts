@@ -28,7 +28,12 @@
  * tree's rows. A resource is claimed through the registry by address; a page is
  * named by kind and recorded at the address this package composes for it. Both
  * hand the store one settled intent and record the navigation in the Tab
- * domain. Placement is the caller's option, never a type's property.
+ * domain. Placement is the caller's option, never a type's property: a named
+ * pane, a replacement, or an explicit host decides its own placement, and every
+ * other open is planned first (`routing.ts`) — the pane the open started in
+ * leads, panes holding a pinned tab are skipped, content already shown is
+ * revealed, a pane with room takes the tab, a full column splits, and a column
+ * at its pane ceiling rejects the open and says so.
  *
  * The registration adopts Session stores, names the on-screen Session, and
  * forwards the seats' reports; callers use the service's navigation methods.
@@ -39,6 +44,7 @@ import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from
 import type { FloatRect, LayoutState, PaneId, TabId, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { activeDockPaneId, canSplit, findContentTab, findPaneContentTab, dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { SIDEBAR_MAX_DOCKED_PANES } from './dock-policy.ts'
+import { planOpenPlacement } from './routing.ts'
 import {
   clearedPinned, holdsPinned, readPinned, withPinned, withPinnedSide, withoutPinned, writePinned,
   type PinnedSnapshot, type PinnedTab,
@@ -92,6 +98,19 @@ interface SidebarRightSessions {
   readonly openTabs: SidebarTabInventory['source']
   /** Each Session's flash source, created on first use and released when the Session is forgotten. */
   readonly flashes: Map<SessionId, SnapshotStore<SidebarRightFlash | undefined>>
+  /** Each Session's space-shortage notice source, created on first use and released when the Session is forgotten. */
+  readonly notices: Map<SessionId, SnapshotStore<SidebarRightNotice | undefined>>
+}
+
+/** What a rejected open reports, beyond the controller's own state. */
+export interface SidebarRightControllerOptions {
+  /**
+   * The localized "no room" copy a rejected open carries, read at each
+   * rejection. When absent a rejection reports empty copy; the plugin always
+   * wires the `sidebarRight` dictionary entry, so only callers that construct
+   * the controller without it see that.
+   */
+  readonly noticeText?: () => string
 }
 
 /**
@@ -100,9 +119,10 @@ interface SidebarRightSessions {
  * @param tabs - registered tab types.
  * @param pin - resource retention for an occurrence's lifetime.
  * @param host - the viewport rule and focus continuity the commands use.
+ * @param options - the localized copy a rejected open reports.
  * @returns the controller; store adoption and scope removal; naming the on-screen Session; and recording a seat's room rule.
  */
-export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin: PinResource, host: SidebarRightHost): {
+export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin: PinResource, host: SidebarRightHost, options: SidebarRightControllerOptions = {}): {
   controller: SidebarRightController
   adopt: (sessionId: SessionId, store: SidebarRightSurfaceStore) => () => void
   forget: (sessionId: SessionId) => void
@@ -114,13 +134,17 @@ export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin:
   const onScreen = createSnapshotStore<SessionId | undefined>(undefined)
   const inventory = new SidebarTabInventory()
   const flashes = new Map<SessionId, SnapshotStore<SidebarRightFlash | undefined>>()
-  const controller = new SidebarRightController(tabs, pin, host, { adopted, rooms, onScreen, openTabs: inventory.source, flashes })
+  const notices = new Map<SessionId, SnapshotStore<SidebarRightNotice | undefined>>()
+  const controller = new SidebarRightController(tabs, pin, host, {
+    adopted, rooms, onScreen, openTabs: inventory.source, flashes, notices,
+  }, options.noticeText ?? (() => ''))
   return {
     controller,
     forget: (sessionId) => {
       inventory.remove(sessionId)
       rooms.delete(sessionId)
       flashes.delete(sessionId)
+      notices.delete(sessionId)
     },
     show: (sessionId) => {
       if (onScreen.getSnapshot() === sessionId) return
@@ -275,6 +299,23 @@ export interface SidebarRightFlash {
   readonly serial: number
 }
 
+/** One rejected open, as its Session's seat reports it; a new `serial` restarts the presentation, even with the same text. */
+export interface SidebarRightNotice {
+  readonly serial: number
+  readonly text: string
+}
+
+/** How one open places its content, decided before anything commits. */
+type OpenLanding =
+  /** An explicit pane or a replacement decided its own placement. */
+  | { readonly kind: 'given' }
+  /** The docked pane that takes the tab. */
+  | { readonly kind: 'pane'; readonly paneId: PaneId }
+  /** The docked pane to split, the content landing alone in the new pane. */
+  | { readonly kind: 'split'; readonly paneId: PaneId }
+  /** No pane can take the content and the column may not split. */
+  | { readonly kind: 'reject' }
+
 /** Synchronous close/replacement hook; resource owners retain any background cleanup. */
 export type SidebarRightCloseHandler = (sessionId: SessionId, tab: TabRecord) => void
 
@@ -308,7 +349,9 @@ export interface ISidebarRight {
    * that settles in a floating panel leaves the column as it is.
    * `options.destination` selects the host explicitly and takes precedence
    * over the placement fields; the whole open, including a move between hosts,
-   * is one recorded intent.
+   * is one recorded intent. An open that names no pane, host, or replacement is
+   * planned first: when the column has no room for it, nothing opens, no
+   * history entry is recorded, and the Session's panel reports the shortage.
    * @param address - a `dsh-resource://<type>/…` address.
    * @param options - placement or an explicit host, the opening type, and navigation parameters.
    */
@@ -454,6 +497,9 @@ export class SidebarRightController implements ISidebarRight {
   private readonly rooms: ReadonlyMap<SessionId, RoomRule>
   private readonly closeHandlers = new Map<string, SidebarRightCloseHandler>()
   private readonly flashes: Map<SessionId, SnapshotStore<SidebarRightFlash | undefined>>
+  private readonly notices: Map<SessionId, SnapshotStore<SidebarRightNotice | undefined>>
+  /** The localized copy a rejected open reports; see {@link SidebarRightControllerOptions.noticeText}. */
+  private readonly noticeText: () => string
 
   /**
    * Register resource cleanup before explicit removal. Failure preserves the tab.
@@ -480,19 +526,23 @@ export class SidebarRightController implements ISidebarRight {
    * @param tabs - the tab-type registry consulted to claim an address.
    * @param pin - `ctx.resources.pin`, which the Tab domain holds addresses with.
    * @param host - the viewport rule and focus continuity the commands use.
-   * @param sessions - plugin-owned adopted stores, room rules, on-screen Session, and open tab metadata.
+   * @param sessions - plugin-owned adopted stores, room rules, on-screen Session, open tab metadata, and notice sources.
+   * @param noticeText - the localized copy a rejected open reports; empty when the plugin wires none.
    */
   constructor(
     private readonly tabs: SidebarRightTabRegistry,
     pin: PinResource,
     private readonly host: SidebarRightHost,
     sessions: SidebarRightSessions,
+    noticeText: () => string = () => '',
   ) {
     this.adopted = sessions.adopted
     this.rooms = sessions.rooms
     this.mounted = sessions.onScreen
     this.openTabs = sessions.openTabs
     this.flashes = sessions.flashes
+    this.notices = sessions.notices
+    this.noticeText = noticeText
     this.tabDomain = new TabDomain(this, pin)
     this.pinnedState = readPinned(browserStorage())
   }
@@ -558,10 +608,12 @@ export class SidebarRightController implements ISidebarRight {
    * @param sessionId - the session the acting tab is in.
    * @param address - a `dsh-resource://<type>/…` address.
    * @param options - placement, the opening type, and navigation parameters.
+   * @param fromPaneId - the docked pane whose tab started the open, which leads
+   *   the plan; internal to the Tab domain, so no public type carries it.
    */
-  openResourceIn(sessionId: SessionId, address: string, options: SidebarRightOpenResourceOptions = {}): void {
+  openResourceIn(sessionId: SessionId, address: string, options: SidebarRightOpenResourceOptions = {}, fromPaneId?: PaneId): void {
     const actions = this.actionsFor(sessionId)
-    if (actions !== undefined) this.placeResource(sessionId, actions, address, options)
+    if (actions !== undefined) this.placeResource(sessionId, actions, address, options, fromPaneId)
   }
 
   /**
@@ -571,10 +623,12 @@ export class SidebarRightController implements ISidebarRight {
    * @param sessionId - the session the acting tab is in.
    * @param kind - the page type's kind.
    * @param options - placement and that kind's navigation parameters.
+   * @param fromPaneId - the docked pane whose tab started the open, which leads
+   *   the plan; internal to the Tab domain, so no public type carries it.
    */
-  openTabIn<K extends string>(sessionId: SessionId, kind: K, options: SidebarRightOpenTabOptions<K> = {}): void {
+  openTabIn<K extends string>(sessionId: SessionId, kind: K, options: SidebarRightOpenTabOptions<K> = {}, fromPaneId?: PaneId): void {
     const actions = this.actionsFor(sessionId)
-    if (actions !== undefined) this.placeTab(sessionId, actions, kind, options)
+    if (actions !== undefined) this.placeTab(sessionId, actions, kind, options, fromPaneId)
   }
 
   /**
@@ -604,12 +658,13 @@ export class SidebarRightController implements ISidebarRight {
     actions: SurfaceActions,
     address: string,
     options: SidebarRightOpenResourceOptions,
+    fromPaneId?: PaneId,
   ): void {
     if (!address.startsWith(RESOURCE_SCHEME)) {
       throw new Error(`sidebarRight: no registered tab type claims "${address}"`)
     }
     const claim = this.tabs.claim(address, options.kind)
-    if (options.destination === undefined) this.place(sessionId, actions, claim, address, options, options.params)
+    if (options.destination === undefined) this.place(sessionId, actions, claim, address, options, options.params, fromPaneId)
     else this.placeIn(sessionId, actions, claim, address, options.destination, options.params)
   }
 
@@ -635,14 +690,26 @@ export class SidebarRightController implements ISidebarRight {
     actions: SurfaceActions,
     kind: K,
     options: SidebarRightOpenTabOptions<K>,
+    fromPaneId?: PaneId,
   ): void {
     const definition = this.tabs.get(kind)
     if (definition === undefined) throw new Error(`sidebarRight: no tab type is registered as "${kind}"`)
     const address = definition.multiple === true ? `${pageAddress(kind)}/${randomUUID()}` : pageAddress(kind)
-    this.place(sessionId, actions, { kind, contentId: address, title: definition.title(address) }, address, options, options.params)
+    this.place(sessionId, actions, { kind, contentId: address, title: definition.title(address) }, address, options, options.params, fromPaneId)
   }
 
-  /** The steps both opens share: one store intent, and the navigation record for the tab it settles on. */
+  /**
+   * The steps both opens share: one store intent, and the navigation record for
+   * the tab it settles on.
+   *
+   * Placement is planned here, before anything commits: an explicit pane and a
+   * replacement keep their own path, and every other open asks `routing.ts`. A
+   * planned split rides the store's `preferNewPane`, which splits and seats the
+   * content in the new pane inside one recorded intent, so the whole open is
+   * still one history entry, and it is committed through the host's focus
+   * wrapper like every other split. A rejection records nothing and reports
+   * itself to the Session's seat.
+   */
   private place(
     sessionId: SessionId,
     actions: SurfaceActions,
@@ -650,27 +717,39 @@ export class SidebarRightController implements ISidebarRight {
     address: string,
     placement: SidebarRightPlacement,
     params: SidebarRightNavigationParams,
+    fromPaneId?: PaneId,
   ): void {
     const surface = this.adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId]
     const layout = surface?.layout
+    const landing = this.landingFor(surface, claim, placement, fromPaneId)
+    if (landing.kind === 'reject') {
+      this.reportSpaceShortage(sessionId)
+      return
+    }
     const replaced = placement.replaceTab === undefined ? undefined : layout?.tabs[placement.replaceTab]
-    const targetPane = layout === undefined ? undefined : placement.paneId ?? activeDockPaneId(layout)
+    const chosenPaneId = landing.kind === 'given' ? placement.paneId : landing.paneId
+    const targetPane = chosenPaneId ?? (layout === undefined ? undefined : activeDockPaneId(layout))
     const target = targetPane === undefined ? undefined : layout?.nodes[targetPane]
-    const preferNewPane = placement.preferNewPane === true
+    // A planned split may go one pane further than a caller's own preference:
+    // the plan already counted the column's ceiling, so only the on-screen rule
+    // and the seat's room rule can still refuse it, and then the content takes
+    // the pane itself rather than being dropped.
+    const ceiling = landing.kind === 'split' ? SIDEBAR_MAX_DOCKED_PANES : 2
+    const preferNewPane = (landing.kind === 'split' || placement.preferNewPane === true)
       && replaced === undefined
       && layout !== undefined
       && target?.kind === 'pane'
       && target.host === 'dock'
       && target.tabs.length > 0
       && canSplit(layout)
-      && dockPaneIds(layout).length < 2
+      && dockPaneIds(layout).length < ceiling
       && this.mounted.getSnapshot() === sessionId
       && this.canSplitPane(sessionId, target.id)
     const commit = (): void => { actions.openContent(sessionId, {
       kind: claim.kind,
       contentId: claim.contentId,
       title: claim.title,
-      ...placement.paneId === undefined ? {} : { paneId: placement.paneId },
+      ...chosenPaneId === undefined ? {} : { paneId: chosenPaneId },
       ...preferNewPane ? { preferNewPane: true } : {},
       ...replaced === undefined ? {} : { replaceTab: replaced.id },
       ...placement.revealIfOpened === undefined ? {} : { revealIfOpened: placement.revealIfOpened },
@@ -682,11 +761,98 @@ export class SidebarRightController implements ISidebarRight {
       : claim.contentId === pageAddress(claim.kind)
         ? findPaneContentTab(layout, pagePane, claim.contentId, claim.kind)
         : placement.revealIfOpened === false ? undefined : findContentTab(layout, claim.contentId, claim.kind)
-    // Only new content takes the replaced tab's place; a reveal keeps it open.
-    if (replaced === undefined || revealed !== undefined) commit()
-    else this.removeAfterCleanup(sessionId, replaced, commit)
+    const land = (): void => {
+      // Only new content takes the replaced tab's place; a reveal keeps it open.
+      if (replaced === undefined || revealed !== undefined) commit()
+      else this.removeAfterCleanup(sessionId, replaced, commit)
+    }
+    // A planned split commits under the host's focus wrapper, so focus reaches
+    // the new pane after its DOM does; any other open lands where it was placed.
+    if (landing.kind === 'split' && preferNewPane) {
+      this.host.openWithFocus(sessionId, () => {
+        land()
+        return this.mountedSurface()?.layout.activePaneId
+      })
+    } else land()
     // A reveal focuses the tab where it is.
     if (layout !== undefined && revealed !== undefined) this.flashShowing(sessionId, layout, revealed)
+  }
+
+  /**
+   * Plan where one open lands, before anything commits.
+   *
+   * A named pane, a replacement, and a surface that does not exist yet decide
+   * their own placement. Every other open asks the placement planner with this
+   * Session's pinned mirror: the pane the open started in leads — the tab's own
+   * pane, or the active docked pane for an open from elsewhere — panes holding
+   * a pinned tab are skipped, content already shown is revealed, a pane with
+   * room takes the tab, a full column splits, and a column at its pane ceiling
+   * rejects the open.
+   * @param surface - the Session's committed surface, or none before its first open.
+   * @param claim - the content being opened.
+   * @param placement - the caller's placement, which may name its own pane.
+   * @param fromPaneId - the pane whose tab started the open, when one did.
+   * @returns the landing this open takes.
+   */
+  private landingFor(
+    surface: SurfaceState | undefined,
+    claim: SidebarRightTabClaim,
+    placement: SidebarRightPlacement,
+    fromPaneId: PaneId | undefined,
+  ): OpenLanding {
+    if (surface === undefined || placement.paneId !== undefined || placement.replaceTab !== undefined) return { kind: 'given' }
+    const { layout } = surface
+    const page = claim.contentId === pageAddress(claim.kind)
+    const planned = planOpenPlacement({
+      layout,
+      pinned: surface.pinned,
+      originPaneId: fromPaneId ?? activeDockPaneId(layout),
+      tabCount: paneId => getPane(layout, paneId).tabs.length,
+      hasSameContent: (paneId) => {
+        const pane = layout.nodes[paneId]
+        if (pane?.kind !== 'pane') return false
+        return pane.tabs.some((tabId) => {
+          const tab = layout.tabs[tabId]
+          return tab !== undefined
+            && tab.kind === claim.kind
+            && tab.contentId === claim.contentId
+            // A page is unique per pane, so it is always the same tab; a
+            // resource asked to open a second copy is not a reveal.
+            && (page || placement.revealIfOpened !== false)
+        })
+      },
+    })
+    switch (planned.kind) {
+      case 'pane': return { kind: 'pane', paneId: planned.paneId }
+      case 'split': return { kind: 'split', paneId: planned.paneId }
+      case 'reject': return { kind: 'reject' }
+    }
+  }
+
+  /**
+   * The space-shortage notices of one Session's seat: each open the column
+   * cannot take reports itself, with a serial that changes on every rejection
+   * so the same copy replays.
+   * @param sessionId - the Session whose seat draws the notice.
+   * @returns the Session's stable source.
+   */
+  noticeOf(sessionId: SessionId): ObservableSnapshot<SidebarRightNotice | undefined> {
+    return this.noticeSource(sessionId)
+  }
+
+  private noticeSource(sessionId: SessionId): SnapshotStore<SidebarRightNotice | undefined> {
+    let source = this.notices.get(sessionId)
+    if (source === undefined) {
+      source = createSnapshotStore<SidebarRightNotice | undefined>(undefined)
+      this.notices.set(sessionId, source)
+    }
+    return source
+  }
+
+  /** Report a rejected open to the Session's seat, with the copy the plugin wired. */
+  private reportSpaceShortage(sessionId: SessionId): void {
+    const source = this.noticeSource(sessionId)
+    source.set({ serial: (source.getSnapshot()?.serial ?? 0) + 1, text: this.noticeText() })
   }
 
   /**

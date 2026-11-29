@@ -48,6 +48,7 @@ export const zh = {
   'tab.guide.title': '开始',
   'tab.guide.more': '更多工具',
   'tab.unavailable': '这类内容还没有可用的查看方式。',
+  'notice.space': '侧栏空间不足，请先关闭一些页面',
 } satisfies Record<string, string>
 
 /** Right-Sidebar dictionary key union. */
@@ -95,6 +96,7 @@ export const en = {
   'tab.guide.title': 'Start',
   'tab.guide.more': 'More tools',
   'tab.unavailable': 'Nothing here can view this kind of content yet.',
+  'notice.space': 'No room in the Sidebar; close a page first',
 } satisfies Record<SidebarRightKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -139,6 +141,7 @@ export const ja = {
   'tab.guide.title': '開始',
   'tab.guide.more': 'その他のツール',
   'tab.unavailable': 'この種類のコンテンツを表示できるものはまだありません。',
+  'notice.space': 'サイドバーに空きがありません。先にページを閉じてください',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -183,6 +186,7 @@ export const es = {
   'tab.guide.title': 'Empezar',
   'tab.guide.more': 'Más herramientas',
   'tab.unavailable': 'Nada aquí puede ver este tipo de contenido todavía.',
+  'notice.space': 'No hay espacio en la barra lateral; cierra una página primero',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -227,6 +231,7 @@ export const fr = {
   'tab.guide.title': 'Commencer',
   'tab.guide.more': "Plus d'outils",
   'tab.unavailable': 'Rien ici ne peut encore afficher ce type de contenu.',
+  'notice.space': 'Pas de place dans la barre latérale ; fermez d’abord une page',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -271,6 +276,7 @@ export const de = {
   'tab.guide.title': 'Starten',
   'tab.guide.more': 'Weitere Werkzeuge',
   'tab.unavailable': 'Diese Art von Inhalten kann hier noch nicht angezeigt werden.',
+  'notice.space': 'Kein Platz in der Seitenleiste; schließen Sie zuerst eine Seite',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -315,6 +321,7 @@ export const ru = {
   'tab.guide.title': 'Старт',
   'tab.guide.more': 'Дополнительные инструменты',
   'tab.unavailable': 'Ничто здесь пока не может просматривать такой контент.',
+  'notice.space': 'В боковой панели нет места; сначала закройте какую-нибудь страницу',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -359,4 +366,5 @@ export const pt = {
   'tab.guide.title': 'Começar',
   'tab.guide.more': 'Mais ferramentas',
   'tab.unavailable': 'Nada aqui pode visualizar esse tipo de conteúdo ainda.',
+  'notice.space': 'Sem espaço na barra lateral; feche uma página primeiro',
 } satisfies Record<keyof typeof en, string>

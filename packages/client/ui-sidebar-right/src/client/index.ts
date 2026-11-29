@@ -61,6 +61,7 @@ export type { SidebarRightState, SurfaceState } from './stores.ts'
 export type {
   ISidebarRight, SidebarRightOpenContentOptions, SidebarRightOpenResourceOptions, SidebarRightOpenTabOptions,
   SidebarRightPlacement, SidebarRightCloseHandler, SidebarRightPreset, SurfaceActions,
+  SidebarRightControllerOptions, SidebarRightNotice,
 } from './service.ts'
 export type {
   SidebarRightGuideBox, SidebarRightGuideEntry, SidebarRightTabClaim, SidebarRightTabDefinition,
@@ -138,6 +139,9 @@ export function apply(ctx: ClientContext): void {
       closeWithFocus: (sessionId, paneId, close) => { closeWithPaneFocus(document, sessionId, paneId, close) },
       applyLayoutSide: (side) => { layout.setRightbarSide(side) },
     },
+    // A rejected open reports itself in the panel it could not add content to;
+    // this is the only place the controller learns the sentence.
+    { noticeText: () => t('notice.space') },
   )
   // The frame docks the column on the side the global record names, before any
   // Session renders. This is the product's authority for that preference, so
@@ -271,7 +275,8 @@ export function apply(ctx: ClientContext): void {
         inject: (sessionId): SidebarRightInjected => ({
           ...injected,
           hooks: {
-            contextMenuTarget: ctx.contextMenus.active, shortcuts: ctx.shortcuts.catalog, tabTypes, flash: controller.flashOf(sessionId),
+            contextMenuTarget: ctx.contextMenus.active, shortcuts: ctx.shortcuts.catalog, tabTypes,
+            flash: controller.flashOf(sessionId), notice: controller.noticeOf(sessionId),
           },
           measureRoom: (canSplitPane) => { measure(sessionId, canSplitPane) },
           closeTab: (tabId) => {

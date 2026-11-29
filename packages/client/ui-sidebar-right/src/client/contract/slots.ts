@@ -127,7 +127,13 @@ export interface SidebarRightTabNavigation {
  */
 export type SidebarRightDestination = 'sidebar' | 'float'
 
-/** Where an open from a tab lands. Without any of these it lands in the pane holding the tab at call time. */
+/**
+ * Where an open from a tab lands. Without any of these it leads with the pane
+ * holding the tab at call time; from there the placement rules skip a pane that
+ * holds a pinned tab, reveal content already shown, spill into a pane with room,
+ * split a full pane, and refuse an open the column has no room for. See the
+ * README's "New content placement".
+ */
 export interface SidebarRightTabPlacement {
   /** Land a new tab in this pane instead. */
   readonly paneId?: PaneId

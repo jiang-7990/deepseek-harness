@@ -236,6 +236,30 @@
   font-size: var(--dsh-content-font-size-secondary, 13px);
 }
 
+/*
+ * The space-shortage notice: a rejected open reports itself inside the panel it
+ * could not place content in. It sits at the panel's foot, clear of the panes'
+ * strips, above docked and floating content, and only while the panel is open.
+ * The surface is the design platform's toast surface, dark in both themes, so
+ * the label and the shadow stay fixed instead of flipping with the theme.
+ * Announcements never intercept clicks: the panel keeps its pointer routes.
+ */
+.notice {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 12px;
+  z-index: 80;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-toast-bg);
+  color: var(--dsw-alias-toast-label);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 20px;
+  box-shadow: var(--dsw-shadow-lv3);
+  pointer-events: none;
+}
+
 /* Keep the title's icon and text in dockkit's flex row while retaining occurrence markers. */
 .tabTitle {
   display: contents;

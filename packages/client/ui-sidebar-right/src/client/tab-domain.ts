@@ -29,12 +29,28 @@ import type { SidebarRightOpenResourceOptions, SidebarRightOpenTabOptions, Sideb
 /**
  * The navigation face a tab's actions call back into, aimed at the session the
  * tab is in; nothing happens for a session whose store is not adopted.
+ *
+ * The trailing `fromPaneId` is internal to the Tab domain: it names the docked
+ * pane whose tab started the open, which leads the placement plan, so a public
+ * placement type never has to carry it.
  */
 export interface SidebarRightNavigator {
-  /** Open a resource in one session; see `ISidebarRight.openResource`. */
-  openResourceIn(sessionId: SessionId, address: string, options?: SidebarRightOpenResourceOptions): void
-  /** Open a page type in one session; see `ISidebarRight.openTab`. */
-  openTabIn(sessionId: SessionId, kind: string, options?: SidebarRightOpenTabOptions): void
+  /**
+   * Open a resource in one session; see `ISidebarRight.openResource`.
+   * @param sessionId - the session the acting tab is in.
+   * @param address - a `dsh-resource://<type>/…` address.
+   * @param options - placement, the opening type, and navigation parameters.
+   * @param fromPaneId - the docked pane holding the acting tab at call time.
+   */
+  openResourceIn(sessionId: SessionId, address: string, options?: SidebarRightOpenResourceOptions, fromPaneId?: PaneId): void
+  /**
+   * Open a page type in one session; see `ISidebarRight.openTab`.
+   * @param sessionId - the session the acting tab is in.
+   * @param kind - the page type's kind.
+   * @param options - placement and that kind's navigation parameters.
+   * @param fromPaneId - the docked pane holding the acting tab at call time.
+   */
+  openTabIn(sessionId: SessionId, kind: string, options?: SidebarRightOpenTabOptions, fromPaneId?: PaneId): void
   /** Close a tab of one session. */
   closeIn(sessionId: SessionId, tabId: TabId): void
 }
@@ -163,17 +179,18 @@ export class TabDomain {
     const controller = new AbortController()
     const bindings = new Map<() => void, SidebarRightTabCommands>()
     const { navigator } = this
-    // Where an open from this tab lands, read at call time because the tab may
-    // have been dragged since: `replaceTab: true` names this tab; otherwise the
-    // pane holding it, unless the caller named another.
+    // What an open from this tab carries: the placement the caller named, and
+    // the pane holding the tab at call time as its origin. The origin is read at
+    // call time because the tab may have been dragged since, and it is withheld
+    // where the caller placed the content itself.
     const place = (placement: SidebarRightTabPlacement): SidebarRightPlacement => ({
-      ...placement.replaceTab === true
-        ? { replaceTab: tabId }
-        : held.paneId === undefined ? {} : { paneId: held.paneId },
+      ...placement.replaceTab === true ? { replaceTab: tabId } : {},
       ...placement.paneId === undefined ? {} : { paneId: placement.paneId },
       ...placement.preferNewPane === undefined ? {} : { preferNewPane: placement.preferNewPane },
       ...placement.revealIfOpened === undefined ? {} : { revealIfOpened: placement.revealIfOpened },
     })
+    const origin = (placement: SidebarRightTabPlacement): PaneId | undefined =>
+      placement.replaceTab === true || placement.paneId !== undefined ? undefined : held.paneId
     const held: Held = {
       id: randomUUID() as SidebarRightOccurrenceId,
       sessionId,
@@ -199,12 +216,20 @@ export class TabDomain {
         },
         // An explicit host ignores this tab's pane and never names it for replacement.
         openResource: (address, options = {}) => {
-          navigator.openResourceIn(sessionId, address, options.destination === undefined
-            ? { ...place(options), params: options.params }
-            : { destination: options.destination, params: options.params })
+          if (options.destination !== undefined) {
+            navigator.openResourceIn(sessionId, address, { destination: options.destination, params: options.params })
+            return
+          }
+          const placement = { ...place(options), params: options.params }
+          const from = origin(options)
+          if (from === undefined) navigator.openResourceIn(sessionId, address, placement)
+          else navigator.openResourceIn(sessionId, address, placement, from)
         },
         openTab: (kind, options = {}) => {
-          navigator.openTabIn(sessionId, kind, { ...place(options), params: options.params })
+          const placement = { ...place(options), params: options.params }
+          const from = origin(options)
+          if (from === undefined) navigator.openTabIn(sessionId, kind, placement)
+          else navigator.openTabIn(sessionId, kind, placement, from)
         },
         close: () => { navigator.closeIn(sessionId, tabId) },
       },

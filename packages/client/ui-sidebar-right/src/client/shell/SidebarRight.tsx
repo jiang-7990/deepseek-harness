@@ -45,7 +45,7 @@ import type { HalvesFit, LayoutState, PaneId } from '@deepseek-ai/dsh-client-ui-
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { GUIDE_KIND, isContentTab, pageAddress } from '../contract/seed.ts'
 import { dockLabels } from '../labels.ts'
-import type { SidebarRightFlash, SidebarRightOpenTabOptions } from '../service.ts'
+import type { SidebarRightFlash, SidebarRightNotice as SidebarRightNoticeData, SidebarRightOpenTabOptions } from '../service.ts'
 import type { SidebarRightTabDefinition } from '../tab-registry.ts'
 import type { createSidebarRightStore, SurfaceState } from '../stores.ts'
 import { canCloseTab } from '../stores.ts'
@@ -53,6 +53,7 @@ import type { TabOccurrence } from '../tab-domain.ts'
 import type { SidebarRightTabNavigation } from '../contract/slots.ts'
 import type { TabHookContext } from '../tab-info.ts'
 import { flashPane } from './flash.ts'
+import { SidebarRightNotice } from './SidebarRightNotice.tsx'
 import css from './SidebarRight.module.css'
 
 /** The store share the seat receives. */
@@ -114,6 +115,8 @@ export interface SidebarRightInjected {
     readonly tabTypes: HostObservable<readonly SidebarRightTabDefinition[]>
     /** This Session's latest request to make the pane holding a revealed tab glow. */
     readonly flash: HostObservable<SidebarRightFlash | undefined>
+    /** This Session's latest rejected open; the panel shows it until its hold elapses. */
+    readonly notice: HostObservable<SidebarRightNoticeData | undefined>
   }
   readonly keyedHooks: {
     readonly tabNavigation: (key: string) => HostObservable<SidebarRightTabNavigation>
@@ -148,6 +151,7 @@ interface PanelProps {
   readonly useTabNavigation: RightbarSeatProps['useTabNavigation']
   readonly useStore: Store['useStore']
   readonly useFlash: RightbarSeatProps['useFlash']
+  readonly useNotice: RightbarSeatProps['useNotice']
   readonly occurrence: SidebarRightInjected['occurrence']
   readonly fullscreen: boolean
   readonly autoFullscreen: boolean
@@ -319,6 +323,9 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
   const { expanded } = surface.layout
   const types = panel.useTabTypes(value => value)
   const flash = panel.useFlash(value => value)
+  // A rejected open reports itself inside the open panel and nowhere else: a
+  // collapsed column shows no notice, and hiding the panel ends one in progress.
+  const notice = panel.useNotice(value => value)
   // Each request plays at most once, and only on screen: the request current
   // when the panel mounts, or one arriving while its Session is hidden, is
   // already past. Hiding the Session ends a glow in progress.
@@ -380,6 +387,7 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
           onRoom={reportRoom}
         />
       </div>
+      {expanded ? <SidebarRightNotice notice={notice} /> : null}
     </div>
   )
 }
@@ -394,7 +402,7 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
 export function RightbarSeat({
   sessionId, width, viewportWidth, canShow, useStore, actions, t, renderSlot, syncPresentation, measureRoom, reportAutoFullscreen,
   openTab, closeTab, useContextMenu, useContextMenuTarget, useTabTypes, useTabNavigation, occurrence, retainTab,
-  active, useShortcuts, splitPane, toggleFullscreen, useFlash,
+  active, useShortcuts, splitPane, toggleFullscreen, useFlash, useNotice,
 }: RightbarSeatProps): ReactNode {
   const { getTriggerProps } = useContextMenu()
   const getTabTriggerProps: PanelProps['getTabTriggerProps'] = (tab, paneId, handlers) =>
@@ -464,7 +472,7 @@ export function RightbarSeat({
   if (surface === undefined) return null
   const panel: PanelProps = {
     sessionId, actions, t, renderSlot, surface, openTab, closeTab, getTabTriggerProps, tabMenuOpen, useTabTypes, useTabNavigation,
-    useStore, useFlash, occurrence,
+    useStore, useFlash, useNotice, occurrence,
     fullscreen, autoFullscreen, reportRoom, active, retainTab, shortcuts, splitPane, toggleFullscreen,
   }
   return <SidebarPanel {...panel} width={width} panelRef={panelRef} />

@@ -13,6 +13,8 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PaneId, SplitId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { dockPaneIds, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import { SIDEBAR_PANE_TAB_CAPACITY } from '../src/client/dock-policy.ts'
+import { en } from '../src/client/locales.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { apply, inject } from '../src/client/index.ts'
 import { intentsFor } from '../src/client/shell/SidebarRight.tsx'
@@ -1238,4 +1240,27 @@ describe('the reveal glow', () => {
     h.open('b.txt')
     expect(marked().length).toBeGreaterThan(0)
   })
+})
+
+it('reports a rejected open inside the open panel, and keeps it out of a collapsed one', async () => {
+  const h = await mountSeat()
+  act(() => {
+    h.runtime.ctx.locale.setLocale('en')
+    h.controller.applyPreset('three')
+  })
+  const panes = dockPaneIds(h.layout())
+  expect(panes).toHaveLength(3)
+  for (const paneId of panes) {
+    act(() => {
+      for (let count = getPane(h.layout(), paneId).tabs.length; count < SIDEBAR_PANE_TAB_CAPACITY; count += 1) {
+        h.controller.openResource(`dsh-resource://file/session/s-test/fill-${paneId}-${String(count)}.txt`, { paneId })
+      }
+    })
+  }
+  act(() => { h.controller.openResource('dsh-resource://file/session/s-test/nowhere.txt') })
+  expect(h.controller.tabsIn(SESSION).filter(tab => tab.title === 'nowhere.txt')).toHaveLength(0)
+  expect(element(h.view.container, '[role="status"]').textContent).toBe(en['notice.space'])
+  // A collapsed column shows no rejection: the notice lives in the open panel.
+  act(() => { h.actions.setExpanded(SESSION, false) })
+  expect(h.view.container.querySelector('[role="status"]')).toBeNull()
 })
