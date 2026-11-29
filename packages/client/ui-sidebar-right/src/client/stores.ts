@@ -46,6 +46,15 @@ export interface SurfaceState {
   readonly history: History
   /** How many ids this surface has minted; carried so replay stays reproducible. */
   readonly minted: number
+  /**
+   * The ids of this session's tabs the global pinned record holds, for the
+   * close control and the menu.
+   *
+   * Derived from the record rather than owned here: the controller mirrors it
+   * into every adopted session on each pin change and store commit. It is not
+   * layout state, so persistence neither writes nor validates it.
+   */
+  readonly pinned: readonly TabId[]
 }
 
 /**
@@ -179,6 +188,7 @@ export function createSurface(): SurfaceState {
     layout: createInitialState({ next: counter.mint }),
     history: EMPTY_HISTORY,
     minted: counter.used(),
+    pinned: [],
   }
 }
 
@@ -257,7 +267,18 @@ function advance(surface: SurfaceState, plan: SurfacePlan, seed: () => SidebarRi
   const after = replay(surface.layout, planned)
   const settled = planSettle(after, counter.mint, after.expanded ? makeTab : undefined)
   const stepped = record(surface.history, surface.layout, [...planned, ...settled])
-  return { layout: stepped.state, history: stepped.history, minted: counter.used() }
+  // The pinned mirror is controller-owned and survives every layout intent.
+  return { ...surface, layout: stepped.state, history: stepped.history, minted: counter.used() }
+}
+
+/**
+ * Whether two pinned-id lists name the same tabs in the same order.
+ * @param left - one list.
+ * @param right - the other list.
+ * @returns whether the lists are equal element by element.
+ */
+function samePinned(left: readonly TabId[], right: readonly TabId[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index])
 }
 
 /**
@@ -289,6 +310,7 @@ type SidebarRightActions = {
     intent: OpenContentIntent,
     settled: (tabId: TabId) => void,
   ) => void
+  setPinned: (draft: SidebarRightState, sessionId: string, pinned: readonly TabId[]) => void
   duplicateTab: (draft: SidebarRightState, sessionId: string, tabId: TabId) => void
   closeTab: (draft: SidebarRightState, sessionId: string, tabId: TabId) => void
   focusTab: (draft: SidebarRightState, sessionId: string, tabId: TabId) => void
@@ -434,6 +456,12 @@ export function createSidebarRightStore(
           settled(planned.tabId)
           return ops
         }, seed))
+      },
+      // Pinned identity is global while this field is per surface: the
+      // controller mirrors the record into each adopted session, and the seat
+      // reads the ids to withhold their close controls.
+      setPinned: (d, sessionId, pinned: readonly TabId[]) => {
+        d.bySession = seat(d, sessionId, s => samePinned(s.pinned, pinned) ? s : { ...s, pinned: [...pinned] })
       },
       // A page is never copied: the copy would sit beside it in the same pane.
       duplicateTab: (d, sessionId: string, tabId: TabId) => {

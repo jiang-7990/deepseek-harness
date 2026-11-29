@@ -68,6 +68,12 @@ export interface SidebarRightSurfaceStore {
 interface Adoption {
   readonly store: SidebarRightSurfaceStore
   readonly unsubscribe: () => void
+  /** Whether the surface was expanded at the previous observed commit; its rise starts one reopen round. */
+  expanded: boolean
+  /** Pinned identities already attempted in the current adoption or expansion round. */
+  readonly attempted: Set<string>
+  /** True while a reopen round is opening tabs, so its own commits do not start another. */
+  reconciling: boolean
 }
 
 /** The room rule's verdict for a docked pane, as a seat's docking kit last measured it: whether two working halves would fit. */
@@ -115,16 +121,32 @@ export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin:
       rooms.delete(sessionId)
       flashes.delete(sessionId)
     },
-    show: (sessionId) => { if (onScreen.getSnapshot() !== sessionId) onScreen.set(sessionId) },
+    show: (sessionId) => {
+      if (onScreen.getSnapshot() === sessionId) return
+      onScreen.set(sessionId)
+      if (sessionId !== undefined) controller.reopenPinnedIn(sessionId)
+    },
     measure: (sessionId, canSplitPane) => { rooms.set(sessionId, canSplitPane) },
     adopt(sessionId, store) {
       adopted.get(sessionId)?.unsubscribe()
       const sync = (): void => {
         const surface = store.getSnapshot().bySession[sessionId]
         inventory.update(sessionId, Object.values(surface?.layout.tabs ?? {}))
-        if (surface !== undefined) controller.tabDomain.sync(sessionId, surface.layout)
+        if (surface !== undefined) {
+          controller.tabDomain.sync(sessionId, surface.layout)
+          // A commit may have created the surface, changed its tabs, or
+          // expanded it: mirroring and the reopen trigger belong to the
+          // controller so the store keeps no global record of its own.
+          controller.observePinnedIn(sessionId)
+        }
       }
-      const adoption: Adoption = { store, unsubscribe: store.subscribe(sync) }
+      const adoption: Adoption = {
+        store,
+        unsubscribe: store.subscribe(sync),
+        expanded: false,
+        attempted: new Set(),
+        reconciling: false,
+      }
       adopted.set(sessionId, adoption)
       sync()
       return () => {
@@ -215,6 +237,15 @@ export interface SidebarRightOpenTabOptions<K extends string = string> extends S
 
 /** The scheme every resource address carries; anything else is not a resource this face opens. */
 const RESOURCE_SCHEME = 'dsh-resource://'
+
+/**
+ * The identity a reopen round tracks, matching how the global record compares tabs.
+ * @param tab - one pinned identity.
+ * @returns a string unique to its kind and content.
+ */
+function pinKey(tab: Pick<PinnedTab, 'kind' | 'contentId'>): string {
+  return `${tab.kind}\u0000${tab.contentId}`
+}
 
 /** A request to highlight the pane holding a revealed tab; `serial` changes on every request, so a repeat restarts the highlight. */
 export interface SidebarRightFlash {
@@ -753,7 +784,87 @@ export class SidebarRightController implements ISidebarRight {
   }
 
   /**
-   * Keep one candidate record when it changed something, and persist it.
+   * Mirror the global record into one adopted Session and reopen what its
+   * column lacks after an expansion.
+   *
+   * Runs on every commit of that Session's store, so a tab opened, closed, or
+   * restored by undo keeps the seat's pinned marker and close control in step.
+   * A false-to-true expansion starts one reopen round; each pinned identity is
+   * attempted once in a round, so a record that cannot open is not retried in a
+   * loop.
+   * @internal Called by the adoption callback; not part of the public face.
+   * @param sessionId - the Session whose store committed.
+   */
+  observePinnedIn(sessionId: SessionId): void {
+    const adoption = this.adopted.get(sessionId)
+    const surface = adoption?.store.getSnapshot().bySession[sessionId]
+    if (adoption === undefined || surface === undefined) return
+    const expanded = surface.layout.expanded
+    const justExpanded = expanded && !adoption.expanded
+    adoption.expanded = expanded
+    if (justExpanded) adoption.attempted.clear()
+    this.syncPinnedIn(sessionId)
+    if (justExpanded) this.reopenPinnedIn(sessionId)
+  }
+
+  /**
+   * Open the pinned tabs one adopted Session lacks into its active docked pane.
+   *
+   * Only an expanded column is filled: a collapsed one stays as it is, and the
+   * expansion that reveals it runs this again. A tab with the same kind and
+   * content already open anywhere in the Session is left alone. Each pinned
+   * identity is attempted once per adoption or expansion; a resource is opened
+   * through the resource path at the active docked pane, any other tab through
+   * `openTab`. A failed open is logged and contained, so one damaged record
+   * cannot stop the rest.
+   * @internal Called by the on-screen Session change and by {@link observePinnedIn}; not part of the public face.
+   * @param sessionId - the adopted Session to fill.
+   */
+  reopenPinnedIn(sessionId: SessionId): void {
+    const adoption = this.adopted.get(sessionId)
+    const surface = adoption?.store.getSnapshot().bySession[sessionId]
+    if (adoption === undefined || surface === undefined || !surface.layout.expanded || adoption.reconciling) return
+    const paneId = activeDockPaneId(surface.layout)
+    const missing = this.pinnedState.tabs.filter(entry =>
+      !adoption.attempted.has(pinKey(entry))
+      && findContentTab(surface.layout, entry.contentId, entry.kind) === undefined)
+    if (missing.length === 0) return
+    adoption.reconciling = true
+    try {
+      for (const entry of missing) {
+        adoption.attempted.add(pinKey(entry))
+        try {
+          if (entry.contentId.startsWith(RESOURCE_SCHEME)) {
+            this.openResourceIn(sessionId, entry.contentId, { kind: entry.kind, paneId })
+          } else {
+            this.openTabIn(sessionId, entry.kind, { paneId })
+          }
+        } catch (error) {
+          console.error(`Sidebar pinned tab restore failed for "${entry.contentId}":`, error)
+        }
+      }
+    } finally {
+      adoption.reconciling = false
+    }
+  }
+
+  /**
+   * Write the record's matching tab ids onto one adopted Session's surface.
+   * @param sessionId - the adopted Session to mirror.
+   */
+  private syncPinnedIn(sessionId: SessionId): void {
+    const adoption = this.adopted.get(sessionId)
+    const surface = adoption?.store.getSnapshot().bySession[sessionId]
+    if (adoption === undefined || surface === undefined) return
+    const pinned = Object.values(surface.layout.tabs)
+      .filter(tab => holdsPinned(this.pinnedState, tab))
+      .map(tab => tab.id)
+    adoption.store.actions.setPinned(sessionId, pinned)
+  }
+
+  /**
+   * Keep one candidate record when it changed something, mirror it into every
+   * adopted Session, and persist it.
    * @param next - the record the mutation produced, or undefined when nothing changed.
    * @returns whether the record advanced.
    */
@@ -761,6 +872,7 @@ export class SidebarRightController implements ISidebarRight {
     if (next === undefined) return false
     this.pinnedState = next
     writePinned(browserStorage(), next)
+    for (const sessionId of this.adopted.keys()) this.syncPinnedIn(sessionId)
     return true
   }
 

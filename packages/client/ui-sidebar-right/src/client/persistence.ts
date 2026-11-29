@@ -89,7 +89,7 @@ export function readSidebarLayout(sessionId: string): SurfaceState | undefined {
     if (saved === undefined) return undefined
     const parsed = surface.parse(saved)
     validateReferences(parsed)
-    return { layout: restoredLayout(parsed.layout as unknown as LayoutState, parsed.minted), minted: parsed.minted, history: EMPTY_HISTORY }
+    return { layout: restoredLayout(parsed.layout as unknown as LayoutState, parsed.minted), minted: parsed.minted, history: EMPTY_HISTORY, pinned: [] }
   } catch (_invalidLayout) {
     clearSidebarLayout(sessionId)
     return undefined

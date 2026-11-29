@@ -37,6 +37,23 @@ function harness() {
 }
 
 describe('createSidebarRightStore — the sequence', () => {
+  it('keeps the controller-owned pinned mirror across a recorded layout intent', () => {
+    const { actions, surface, expand } = harness()
+    expand()
+    let tab: TabId | undefined
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:a', title: 'a' }, (id) => { tab = id })
+    if (tab === undefined) throw new Error('expected the opened tab')
+    actions.setPinned(SESSION, [tab])
+    expect(surface().pinned).toEqual([tab])
+    const mirrored = surface()
+    // Assigning the same ids changes nothing, so the seat does not re-render.
+    actions.setPinned(SESSION, [tab])
+    expect(surface()).toBe(mirrored)
+    actions.setMode(SESSION, 'fullscreen')
+    expect(surface().layout.mode).toBe('fullscreen')
+    expect(surface().pinned).toEqual([tab])
+  })
+
   it.each(['left', 'right'] as const)('splits one pane at its %s edge and records the tab move as one reversible intent', (zone) => {
     const { actions, layout, entries, guide, expand } = harness()
     expand()

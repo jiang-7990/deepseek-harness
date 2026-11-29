@@ -615,6 +615,27 @@ describe('RightbarSeat presentation', () => {
     expect(Object.values(h.layout().tabs).map(tab => tab.kind)).toEqual(['guide', 'text'])
   })
 
+  it('withholds a pinned tab\'s close control until it is unpinned', async () => {
+    const h = await mountSeat()
+    const first = h.open('a.txt')
+    const second = h.open('b.txt')
+    const closeOf = (tabId: TabId): Element | null =>
+      h.view.container.querySelector(`[data-dockkit-tab-close="${tabId}"]`)
+    const surface = () => h.instance.getSnapshot().bySession[SESSION]!
+    expect(closeOf(first.id)).not.toBeNull()
+    try {
+      act(() => { h.controller.pin(first.id) })
+      // The store field is the reactive mirror the seat renders from.
+      expect(surface().pinned).toEqual([first.id])
+      expect(closeOf(first.id)).toBeNull()
+      expect(closeOf(second.id)).not.toBeNull()
+    } finally {
+      act(() => { h.controller.unlockAll() })
+    }
+    expect(surface().pinned).toEqual([])
+    expect(closeOf(first.id)).not.toBeNull()
+  })
+
   it('offers close for a floating tab while the docked pane keeps its sole tab', async () => {
     const h = await mountSeat()
     const floating = h.open('floating.txt')

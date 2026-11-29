@@ -10,7 +10,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import type { PaneId, TabId, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SidebarRightCloseHandler } from '../src/client/service.ts'
 import { createSidebarRightStore } from '../src/client/stores.ts'
@@ -553,6 +553,8 @@ describe('SidebarRightController — layout operations', () => {
     expect(controller.isPinned(tab.id)).toBe(true)
     expect(controller.pin(tab.id)).toBe(false)
     expect(controller.pinnedTabs()).toEqual([{ kind: tab.kind, contentId: tab.contentId, title: tab.title }])
+    // The seat's reactive mirror follows the record without storing it.
+    expect(instance.getSnapshot().bySession[SESSION]!.pinned).toEqual([tab.id])
     // A pinned tab refuses the menu's close row and the service's close path.
     expect(controller.menuTabs(SESSION, paneId, tab.id).close).toBe(false)
     controller.closeIn(SESSION, tab.id)
@@ -561,6 +563,7 @@ describe('SidebarRightController — layout operations', () => {
     expect(controller.unpin(tab.id)).toBe(true)
     expect(controller.isPinned(tab.id)).toBe(false)
     expect(controller.unpin(tab.id)).toBe(false)
+    expect(instance.getSnapshot().bySession[SESSION]!.pinned).toEqual([])
     expect(controller.menuTabs(SESSION, paneId, tab.id).close).toBe(true)
     // Unlocking every pin releases a re-pinned tab too.
     expect(controller.pin(tab.id)).toBe(true)
@@ -644,6 +647,145 @@ describe('SidebarRightController — layout operations', () => {
     expect(entries()).toBe(before + 1)
     expect(findTabPane(layout(), floated).tabs).toEqual([floated])
     expect(titles()).toEqual(['b.txt'])
+  })
+})
+
+describe('SidebarRightController — pinned tabs across Sessions', () => {
+  const OTHER = 's-other' as SessionId
+  const A_TXT = 'dsh-resource://file/session/s-test/a.txt'
+  const B_TXT = 'dsh-resource://file/session/s-test/b.txt'
+  const store = () => createSidebarRightStore(() => ({ kind: 'guide', title: 'seed' })).create(OTHER)
+  const tabsOf = (instance: ReturnType<typeof store>): TabRecord[] =>
+    Object.values(instance.getSnapshot().bySession[OTHER]?.layout.tabs ?? {})
+
+  it('reopens missing pinned tabs when an adopted Session expands, once for that round', () => {
+    const h = harness()
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.controller.openResource(A_TXT)
+    expect(h.controller.pin(h.tabOf('a.txt'))).toBe(true)
+    const other = store()
+    const release = h.adopt(OTHER, other)
+    try {
+      other.actions.open(OTHER)
+      expect(tabsOf(other)).toHaveLength(0)
+      other.actions.setExpanded(OTHER, true)
+      expect(tabsOf(other).filter(tab => tab.contentId === A_TXT)).toHaveLength(1)
+      // A second expansion does not open the same pinned tab again.
+      other.actions.setExpanded(OTHER, false)
+      other.actions.setExpanded(OTHER, true)
+      expect(tabsOf(other).filter(tab => tab.contentId === A_TXT)).toHaveLength(1)
+    } finally {
+      release()
+      h.controller.unlockAll()
+    }
+  })
+
+  it('fills missing pinned tabs when a Session comes on screen and skips one already open', () => {
+    const h = harness()
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.controller.openResource(A_TXT)
+    h.controller.openResource(B_TXT)
+    // The other Session is already expanded before anything is pinned, so its
+    // own expansion is not what fills it.
+    const other = store()
+    const release = h.adopt(OTHER, other)
+    try {
+      other.actions.open(OTHER)
+      other.actions.setExpanded(OTHER, true)
+      expect(h.controller.pin(h.tabOf('a.txt'))).toBe(true)
+      expect(h.controller.pin(h.tabOf('b.txt'))).toBe(true)
+      h.controller.openResourceIn(OTHER, A_TXT)
+      expect(tabsOf(other).filter(tab => tab.contentId === A_TXT)).toHaveLength(1)
+      h.show(OTHER)
+      // The open copy stays; only the missing pinned tab is added.
+      expect(tabsOf(other).filter(tab => tab.contentId === A_TXT)).toHaveLength(1)
+      expect(tabsOf(other).filter(tab => tab.contentId === B_TXT)).toHaveLength(1)
+    } finally {
+      release()
+      h.controller.unlockAll()
+    }
+  })
+
+  it('leaves a collapsed Session alone and fills it on its first expansion', () => {
+    const h = harness()
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.controller.openResource(A_TXT)
+    expect(h.controller.pin(h.tabOf('a.txt'))).toBe(true)
+    const other = store()
+    const release = h.adopt(OTHER, other)
+    try {
+      other.actions.open(OTHER)
+      h.show(OTHER)
+      expect(tabsOf(other)).toHaveLength(0)
+      other.actions.setExpanded(OTHER, true)
+      expect(tabsOf(other).filter(tab => tab.contentId === A_TXT)).toHaveLength(1)
+    } finally {
+      release()
+      h.controller.unlockAll()
+    }
+  })
+
+  it('initializes a newly adopted Session\'s pinned ids from the global record', () => {
+    const h = harness()
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.controller.openResource(A_TXT)
+    expect(h.controller.pin(h.tabOf('a.txt'))).toBe(true)
+    const other = store()
+    other.actions.open(OTHER)
+    other.actions.setExpanded(OTHER, true)
+    let otherTab: TabId | undefined
+    other.actions.openContent(OTHER, { kind: 'text', contentId: A_TXT, title: 'a.txt' }, (id) => { otherTab = id })
+    if (otherTab === undefined) throw new Error('expected the other Session tab')
+    expect(other.getSnapshot().bySession[OTHER]!.pinned).toEqual([])
+    const release = h.adopt(OTHER, other)
+    try {
+      expect(other.getSnapshot().bySession[OTHER]!.pinned).toEqual([otherTab])
+      expect(tabsOf(other).filter(tab => tab.contentId === A_TXT)).toHaveLength(1)
+    } finally {
+      release()
+      h.controller.unlockAll()
+    }
+  })
+
+  it('contains a pinned tab that can no longer open and tries it once per expansion', () => {
+    const h = harness()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.tabs.register({
+      id: 'test/hex-base', kind: 'hex', priority: 'builtin', patterns: ['dsh-resource://hex/**'], title: () => 'Hex',
+    })
+    h.instance.actions.open(SESSION)
+    h.expand()
+    h.publish()
+    h.controller.openResource('dsh-resource://hex/one')
+    expect(h.controller.pin(h.tabOf('Hex'))).toBe(true)
+    // The extension takes the kind over and refuses every address, so the
+    // pinned record names a tab the resource path can no longer open.
+    h.tabs.register({ id: 'test/hex-extension', kind: 'hex', canOpen: () => false, title: () => 'Hex' })
+    const other = store()
+    const release = h.adopt(OTHER, other)
+    const failures = (): number =>
+      errors.mock.calls.filter(call => String(call[0]).includes('pinned tab restore failed')).length
+    try {
+      other.actions.open(OTHER)
+      other.actions.setExpanded(OTHER, true)
+      expect(failures()).toBe(1)
+      expect(tabsOf(other).filter(tab => tab.kind === 'hex')).toHaveLength(0)
+      other.actions.setExpanded(OTHER, false)
+      other.actions.setExpanded(OTHER, true)
+      expect(failures()).toBe(2)
+    } finally {
+      release()
+      h.controller.unlockAll()
+      errors.mockRestore()
+    }
   })
 })
 

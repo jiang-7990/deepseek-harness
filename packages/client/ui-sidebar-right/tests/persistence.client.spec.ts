@@ -55,6 +55,20 @@ it('restores current layout independently by Session with a fresh undo history',
   expect(createSidebarRightStore(seed).create('second').getSnapshot()).toEqual(second.getSnapshot())
 })
 
+it('keeps the pinned mirror reactive but out of the saved layout', () => {
+  const values = storage()
+  const first = createSidebarRightStore(seed).create(sessionId)
+  first.actions.open(sessionId)
+  let tab!: TabId
+  first.actions.openContent(sessionId, { kind: 'text', contentId: 'file:a', title: 'a' }, (id) => { tab = id })
+  first.actions.setPinned(sessionId, [tab])
+  expect(first.getSnapshot().bySession[sessionId]!.pinned).toEqual([tab])
+  const saved = JSON.parse([...values.values()][0]!) as { bySession: Record<string, Record<string, unknown>> }
+  expect(Object.keys(saved.bySession[sessionId]!).sort()).toEqual(['layout', 'minted'])
+  // A reload has no mirror until adoption reads the global record again.
+  expect(createSidebarRightStore(seed).create(sessionId).getSnapshot().bySession[sessionId]!.pinned).toEqual([])
+})
+
 it('removes transient occurrences from docked and floating layouts before restoring a Session', () => {
   storage()
   const first = createSidebarRightStore(seed).create(sessionId)
