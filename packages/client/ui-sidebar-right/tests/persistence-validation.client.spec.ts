@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createSurface, createSidebarRightStore } from '../src/client/stores.ts'
 import { readSidebarLayout, writeSidebarLayout, clearSidebarLayout, sidebarPersistence } from '../src/client/persistence.ts'
 import { SidebarTabInventory } from '../src/client/tab-inventory.ts'
+import { dockPaneIds } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 
 const session = 'session'
 const key = `${sidebarPersistence}.${session}`
@@ -38,15 +39,11 @@ it.each([
   ['invalid split sum', { minted: 4, layout: { ...splitLayout, nodes: { ...splitLayout.nodes, split3: { ...split, sizes: [0.4, 0.4] } } } }],
   ['mismatched split sizes', { minted: 4, layout: { ...splitLayout, nodes: { ...splitLayout.nodes, split3: { ...split, sizes: [0.2, 0.3, 0.5] } } } }],
   ['vertical split', { minted: 4, layout: { ...splitLayout, nodes: { ...splitLayout.nodes, split3: { ...split, axis: 'column' } } } }],
-  ['three docked panes', { minted: 5, layout: { ...splitLayout, nodes: {
-    ...splitLayout.nodes, pane5: { ...otherPane, id: 'pane5' },
-    split3: { ...split, children: ['pane1', 'pane4', 'pane5'], sizes: [0.3, 0.3, 0.4] },
+  ['four docked panes', { minted: 6, layout: { ...splitLayout, nodes: {
+    ...splitLayout.nodes, pane5: { ...otherPane, id: 'pane5' }, pane6: { ...otherPane, id: 'pane6' },
+    split3: { ...split, children: ['pane1', 'pane4', 'pane5', 'pane6'], sizes: [0.25, 0.25, 0.25, 0.25] },
   } } }],
-  ['nested split', { minted: 6, layout: { ...splitLayout, nodes: {
-    ...splitLayout.nodes, pane6: { ...otherPane, id: 'pane6' },
-    split3: { ...split, children: ['pane1', 'split5'] },
-    split5: { ...split, id: 'split5', children: ['pane4', 'pane6'] },
-  } } }],
+
   ['split as active pane', { minted: 4, layout: { ...splitLayout, activePaneId: 'split3' } }],
   ['floating split', { minted: 4, layout: { ...splitLayout, floats: ['split3'] } }],
   ['float without rectangle', { minted: 3, layout: { ...empty.layout, tabs: { tab2: tab }, floats: ['float3'], nodes: { ...empty.layout.nodes, float3: { ...pane, id: 'float3', host: 'float' } } } }],
@@ -58,6 +55,19 @@ it.each([
   expect(localStorage.getItem(key)).toBeNull()
   expect(readSidebarLayout('other')).toEqual(empty)
   expect(new SidebarTabInventory().source.getSnapshot()).toEqual([])
+})
+
+it('adopts a three-pane horizontal split from storage', () => {
+  const threePane = { minted: 5, layout: { ...splitLayout, nodes: {
+    ...splitLayout.nodes, pane5: { ...otherPane, id: 'pane5' },
+    split3: { ...split, children: ['pane1', 'split5'] },
+    split5: { ...split, id: 'split5', children: ['pane4', 'pane5'] },
+  } } }
+  localStorage.setItem(key, JSON.stringify({ bySession: { [session]: threePane } }))
+  const restored = readSidebarLayout(session)
+  const root = restored?.layout.nodes[restored.layout.rootId]
+  expect(root?.kind).toBe('split')
+  expect(dockPaneIds(restored!.layout)).toHaveLength(3)
 })
 
 it('discards structurally invalid JSON envelopes and keeps an empty saved Session usable', () => {

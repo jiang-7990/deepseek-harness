@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { applyOp, createIdMinter, EMPTY_HISTORY, planSettle, replay, type LayoutState } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { isContentTab } from './contract/seed.ts'
+import { SIDEBAR_MAX_DOCKED_PANES } from './dock-policy.ts'
 import type { SurfaceState } from './stores.ts'
 
 /** Persistence namespace shared by scoped stores and startup discovery. */
@@ -30,6 +31,7 @@ function validateReferences(value: z.infer<typeof surface>): void {
   const reject: () => never = () => { throw new Error('Invalid saved sidebar layout references') }
   const visited = new Set<string>()
   const usedTabs = new Set<string>()
+  let dockedPanes = 0
   const pending = [{ id: layout.rootId, host: 'dock' }, ...layout.floats.map(id => ({ id, host: 'float' }))]
   for (const [id, entry] of [...Object.entries(layout.nodes), ...Object.entries(layout.tabs)]) {
     if (entry.id !== id || Number(id.replace(/^[a-z]+/u, '')) > minted) reject()
@@ -39,11 +41,13 @@ function validateReferences(value: z.infer<typeof surface>): void {
     if (visited.has(id) || entry === undefined) reject()
     visited.add(id)
     if (entry.kind === 'split') {
-      if (host !== 'dock' || id !== layout.rootId || entry.axis !== 'row' || entry.children.length !== 2
+      if (host !== 'dock' || entry.axis !== 'row'
+        || entry.children.length !== 2
         || entry.children.length !== entry.sizes.length
         || Math.abs(entry.sizes.reduce((sum, size) => sum + size, 0) - 1) > 1e-9) reject()
       pending.push(...entry.children.map(id => ({ id, host })))
     } else {
+      if (host === 'dock' && ++dockedPanes > SIDEBAR_MAX_DOCKED_PANES) reject()
       if (entry.host !== host || (host === 'float' ? entry.rect === undefined || entry.tabs.length !== 1 : entry.rect !== undefined)) reject()
       if (entry.tabs.length === 0 ? entry.activeTabId !== undefined : !entry.tabs.includes(entry.activeTabId ?? '')) reject()
       for (const tab of entry.tabs) {

@@ -14,6 +14,7 @@ import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SidebarRightCloseHandler } from '../src/client/service.ts'
 import { createSidebarRightStore } from '../src/client/stores.ts'
+import { SIDEBAR_MAX_DOCKED_PANES } from '../src/client/dock-policy.ts'
 import { controllerHarness as harness, SESSION } from './controller-harness.client.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
@@ -528,12 +529,12 @@ describe('SidebarRightController — layout operations', () => {
     publish()
     const [float] = layout().floats
     expect(controller.split(float)).toBeUndefined()
-    // The budget: split to two panes, then no more.
-    while (dockPaneIds(layout()).length < 2) {
+    // The budget: split until the column holds three panes, then no more.
+    while (dockPaneIds(layout()).length < SIDEBAR_MAX_DOCKED_PANES) {
       expect(controller.split(dockPaneIds(layout()).at(-1))).toBeDefined()
       publish()
     }
-    expect(controller.split()).toBeUndefined()
+    expect(controller.split(dockPaneIds(layout()).at(-1))).toBeUndefined()
   })
 
   it('floats a docked tab, and leaves a floating or missing tab alone', () => {

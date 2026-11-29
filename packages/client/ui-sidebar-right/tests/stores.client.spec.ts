@@ -141,15 +141,17 @@ describe('createSidebarRightStore — the sequence', () => {
     expect(dockPaneIds(layout())).toEqual([secondPane])
   })
 
-  it('allows two docked panes and rejects further splits without recording', () => {
+  it('allows three docked panes and rejects further splits without recording', () => {
     const { actions, layout, entries, expand } = harness()
     expand()
     actions.splitPane(SESSION)
     expect(dockPaneIds(layout())).toHaveLength(2)
+    actions.splitPane(SESSION)
+    expect(dockPaneIds(layout())).toHaveLength(3)
     const before = entries()
     const settled = vi.fn()
     actions.splitPane(SESSION, undefined, settled)
-    expect(dockPaneIds(layout())).toHaveLength(2)
+    expect(dockPaneIds(layout())).toHaveLength(3)
     expect(entries()).toBe(before)
     expect(settled).not.toHaveBeenCalled()
   })
@@ -170,7 +172,12 @@ describe('createSidebarRightStore — the sequence', () => {
     expect(getSplit(layout(), split).sizes).toEqual([0.8, 0.2])
     const splitCount = entries()
     actions.dropTab(SESSION, guide(), layout().activePaneId, 'right')
-    expect(entries()).toBe(splitCount)
+    expect(dockPaneIds(layout())).toHaveLength(3)
+    expect(entries()).not.toBe(splitCount)
+    const capped = entries()
+    actions.dropTab(SESSION, guide(), layout().activePaneId, 'left')
+    expect(dockPaneIds(layout())).toHaveLength(3)
+    expect(entries()).toBe(capped)
   })
 
   it('materializes a session empty on open without recording, then seeds the guide with the first expansion', () => {

@@ -1040,16 +1040,17 @@ describe('slot-owned useTabInfo', () => {
       h.catalog.set([split])
       h.controller.toggleExpanded()
       h.controller.split()
+      h.controller.split()
     })
     const anchor = element(h.view.container, '[data-dockkit-split-button]').parentElement!
     fireEvent.keyDown(anchor, { key: 'Tab' })
     fireEvent.focus(anchor)
-    expect(document.querySelector('[role="tooltip"]')?.getAttribute('aria-label')).toBe('Two panes is the limit ⌘ \\')
+    expect(document.querySelector('[role="tooltip"]')?.getAttribute('aria-label')).toBe('Three panes is the limit ⌘ \\')
     act(() => { h.catalog.set([{ ...split, binding: { code: 'KeyG', modifiers: ['control'] },
       keys: ['Ctrl', '+', 'G'], aria: 'Control+G' }]) })
-    expect(document.querySelector('[role="tooltip"]')?.getAttribute('aria-label')).toBe('Two panes is the limit Ctrl + G')
+    expect(document.querySelector('[role="tooltip"]')?.getAttribute('aria-label')).toBe('Three panes is the limit Ctrl + G')
     act(() => { h.catalog.set([{ ...split, binding: null, keys: [], aria: undefined }]) })
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Two panes is the limit')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Three panes is the limit')
   })
 
   it('advertises configured pane and page-close controls', async () => {
@@ -1066,19 +1067,21 @@ describe('slot-owned useTabInfo', () => {
     }
   })
 
-  it('explains the two-pane limit and adds a guide only to a pane without one', async () => {
+  it('explains the pane limit and adds a guide only to a pane without one', async () => {
     const h = await mountSeat()
-    // Expanding first seeds the left pane's guide; only the right pane will lack one.
+    // Expanding first seeds the left pane's guide; later panes lack one.
     act(() => { h.controller.toggleExpanded() })
     h.open()
     const splitButtons = () => h.view.container.querySelectorAll<HTMLButtonElement>('[data-dockkit-split-button]')
     expect(splitButtons()).toHaveLength(1)
     act(() => { h.controller.split() })
     expect(dockPaneIds(h.layout())).toHaveLength(2)
+    act(() => { h.controller.split() })
+    expect(dockPaneIds(h.layout())).toHaveLength(3)
     const stored = h.instance.getSnapshot()
     act(() => { expect(h.controller.split()).toBeUndefined() })
     expect(h.instance.getSnapshot()).toBe(stored)
-    expect(splitButtons()).toHaveLength(2)
+    expect(splitButtons()).toHaveLength(3)
     expect([...splitButtons()].every(button => button.hasAttribute('disabled'))).toBe(true)
     const right = dockPaneIds(h.layout())[1]!
     h.open('right.txt', { paneId: right })
@@ -1090,9 +1093,9 @@ describe('slot-owned useTabInfo', () => {
     expect(getPane(h.layout(), right).tabs.filter(id => h.layout().tabs[id]?.kind === 'guide')).toHaveLength(1)
     const closing = [...getPane(h.layout(), right).tabs]
     act(() => { for (const tabId of closing) h.actions.closeTab(SESSION, tabId) })
-    expect(dockPaneIds(h.layout())).toHaveLength(1)
-    expect(splitButtons()).toHaveLength(1)
-    expect(splitButtons()[0]?.disabled).toBe(false)
+    expect(dockPaneIds(h.layout())).toHaveLength(2)
+    expect(splitButtons()).toHaveLength(2)
+    expect([...splitButtons()].some(button => !button.disabled)).toBe(true)
   })
 })
 

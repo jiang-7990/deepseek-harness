@@ -216,7 +216,9 @@ describe('sidebar focus targets', () => {
     h.controller.toggleFullscreen(target)
     expect(h.layout().mode).toBe('push')
     h.controller.split(target.paneId)
-    expect(h.controller.splitBlock(target)).toBe('budget')
+    expect(h.controller.splitBlock(target)).toBeUndefined()
+    h.controller.split()
+    expect(h.controller.splitBlock(h.controller.commandTarget(null)!)).toBe('budget')
     h.controller.openTab('files')
     const files = h.controller.active()!.id
     h.controller.float(files)
@@ -508,6 +510,8 @@ describe('sidebar keyboard commands', () => {
     releases.push(h.show())
     const splitNow = split.resolve(context)
     if (splitNow.status === 'handled') splitNow.run()
+    expect(h.controller.splitBlock(h.controller.commandTarget(null)!)).toBeUndefined()
+    h.controller.split()
     expect(h.controller.splitBlock(h.controller.commandTarget(null)!)).toBe('budget')
     h.controller.openTab('files')
     const files = h.controller.active()!.id
