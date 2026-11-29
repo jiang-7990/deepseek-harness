@@ -57,4 +57,9 @@ describe('AppFrame.module.css', () => {
   it('switches the fill immediately when reduced motion is requested', () => {
     expect(atRule('@media (prefers-reduced-motion: reduce)').replace(/\s+/g, ' ')).toContain(`${column} { transition: none; }`)
   })
+
+  it('swaps the right column and conversation placements for a left dock', () => {
+    expect(rule(".frame[data-rightbar-side='left'] .rightbarCol")).toBe('grid-column: 2;')
+    expect(rule(".frame[data-rightbar-side='left'] .centerCol")).toBe('grid-column: 3;')
+  })
 })

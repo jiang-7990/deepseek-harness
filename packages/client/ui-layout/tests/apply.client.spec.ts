@@ -127,6 +127,10 @@ describe('ui-layout client apply', () => {
     const instance = handle.create()
     expect(handle.create()).toBe(instance)
     const layout = ctx.get('layout') as LayoutController
+    expect(layout.rightbarSide.getSnapshot()).toBe('right')
+    layout.setRightbarSide('left')
+    expect(instance.getSnapshot().layoutInfo.rightbarSide).toBe('left')
+    expect(layout.rightbarSide.getSnapshot()).toBe('left')
     expect(() => { layout.selectPanel('missing' as MainPanelId) }).toThrow('main panel "missing" is not registered')
     layout.toggleSidebar()
     expect(instance.getSnapshot().layoutInfo.sidebar).toBe(0)

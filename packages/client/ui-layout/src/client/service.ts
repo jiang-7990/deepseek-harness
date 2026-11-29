@@ -5,11 +5,12 @@
  * the per-session active view dissolved into ui-conversation's session store
  * (its only consumer). What remains here is the contract other plugins'
  * apply worlds reach for panel transitions (main-panel selection and sidebar toggle,
- * right-panel show/hide from ui-sidebar-right) — writes stay inside the
+ * right-panel show/hide and docking side from ui-sidebar-right) — writes stay inside the
  * store's declared action set, shared with the root registration.
  */
 import type { BoundActions, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { RightbarSide } from './columns.ts'
 import type { createLayoutStore } from './stores.ts'
 
 /** Identity shared by a sidebar panel entry and its main-slot occupant. */
@@ -28,6 +29,8 @@ export type PanelActions = BoundActions<ReturnType<typeof createLayoutStore>>
 export interface ILayout {
   /** Selected central panel from the same root store used by `usePanelInfo`. */
   readonly panelInfo: HostObservable<PanelInfo>
+  /** Side of the conversation where the normal right column currently docks. */
+  readonly rightbarSide: HostObservable<RightbarSide>
   /**
    * Select a global central panel without changing the current Session.
    * @param panelId - registered main key, or null to show the Conversation.
@@ -41,6 +44,13 @@ export interface ILayout {
   beginNavigation(): AbortSignal
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void
+  /**
+   * Dock the normal right column on the requested side of the conversation.
+   * @param side - left places it between the sidebar and the conversation;
+   *   right keeps it at the frame's right edge (the default). Fullscreen and
+   *   narrow overlays keep their right-edge presentation.
+   */
+  setRightbarSide(side: RightbarSide): void
   /**
    * Report the right panel's presentation without changing its expanded state.
    * @param track - whether the normal panel width reserves a grid track,
@@ -61,11 +71,13 @@ export class LayoutController implements ILayout {
    * @param panels - actions of the instance shared with the root entry.
    * @param hasMainPanel - checks the live main-slot registry for a panel id.
    * @param panelInfo - root store's shared central-panel selection source.
+   * @param rightbarSide - root store's shared docking-side source.
    */
   constructor(
     private readonly panels: PanelActions,
     private readonly hasMainPanel: (id: MainPanelId) => boolean,
     readonly panelInfo: HostObservable<PanelInfo>,
+    readonly rightbarSide: HostObservable<RightbarSide>,
   ) {}
 
   /** Select a global panel or return to the Conversation. */
@@ -92,6 +104,11 @@ export class LayoutController implements ILayout {
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void {
     this.panels.toggleSidebar()
+  }
+
+  /** Dock the normal right column on the requested side of the conversation. */
+  setRightbarSide(side: RightbarSide): void {
+    this.panels.setRightbarSide(side)
   }
 
   /** Report the right panel's track and fullscreen presentation. */

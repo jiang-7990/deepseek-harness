@@ -297,6 +297,24 @@
   overflow: visible;
 }
 
+/* A left-docked right column sits between the sidebar and the conversation.
+   The inline template supplies the same resolved widths in this order; only
+   the two grid placements swap. */
+.frame[data-rightbar-side='left'] .rightbarCol {
+  grid-column: 2;
+}
+
+.frame[data-rightbar-side='left'] .centerCol {
+  grid-column: 3;
+}
+
+/* Docked left, the conversation's leading rule is the seam with the panel.
+   The panel draws no trailing border of its own; the sidebar keeps its own
+   trailing border (or the pane's leading border on macOS) on the other side. */
+.frame[data-rightbar-side='left']:not([data-rightbar-collapsed]) .centerCol {
+  border-left: 0.5px solid var(--dsw-alias-border-l3);
+}
+
 .frame[data-sidebar-drawer] {
   --dsh-frame-leading-clearance: 84px;
   overflow: clip;

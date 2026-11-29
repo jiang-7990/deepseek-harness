@@ -18,26 +18,26 @@
   en: 3b007cc4d2d89c60
   zh: 74d9795c6392ad74
 /deepseek-ai-dsh-client-ui-sidebar-right/presentations:
-  en: aa03c00f30ef88f7
-  zh: b9b2cbe86775a864
+  en: 90acb383a6d643b2
+  zh: 9db8f62aa94dbba6
 /deepseek-ai-dsh-client-ui-sidebar-right/the-expand-button:
   en: 0d10a47b1cd1ee43
   zh: d8c7d1132144aaf3
 /deepseek-ai-dsh-client-ui-sidebar-right/state:
   en: 98597ce087c48075
-  zh: c5466bf7955ea7b0
+  zh: dc447b8c41bb18f4
 /deepseek-ai-dsh-client-ui-sidebar-right/extension-seats:
   en: 9533f5af50898daf
   zh: 78d3b77c25962145
 /deepseek-ai-dsh-client-ui-sidebar-right/ctx-sidebarright:
-  en: e91ee30e5484b747
-  zh: 1f8aa428c12c082a
+  en: 01a771a10c42a814
+  zh: e4d0442125251fd3
 /deepseek-ai-dsh-client-ui-sidebar-right/the-tab-domain:
   en: 5377f48dd2eed89a
   zh: 536f20425c5b67c6
 /deepseek-ai-dsh-client-ui-sidebar-right/the-guide:
-  en: 2cc38fa6666dbc17
-  zh: 1063018c8fe95012
+  en: 186381a4271fe3f8
+  zh: 74c9659bc73d59d1
 /deepseek-ai-dsh-client-ui-sidebar-right/copy:
   en: 67386560b71672a4
   zh: 35cf8cb7ddf618ce
@@ -48,8 +48,11 @@
   en: ca75c51c89c2c9b0
   zh: f57cc48a1b5cbfa9
 /deepseek-ai-dsh-client-ui-sidebar-right/known-limitations-and-deferred-work:
-  en: 76a763b4dd71babd
-  zh: fdc966dd427a82fb
-/deepseek-ai-dsh-client-ui-sidebar-right/known-limitations-and-deferred-work/dev-note:
+  en: e1490d1cdac19aef
+  zh: 6bb0e0b50722b965
+/deepseek-ai-dsh-client-ui-sidebar-right/pinned-tabs:
+  en: 452ccf02a9af68c9
+  zh: 95a47b41586c429d
+/deepseek-ai-dsh-client-ui-sidebar-right/pinned-tabs/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

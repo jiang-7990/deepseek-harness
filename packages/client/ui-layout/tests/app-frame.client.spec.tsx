@@ -119,14 +119,24 @@ function mountFrame(windowWidth = frameWidth, content?: AppFrameProps['renderSlo
 }
 
 /* The template delegates the squeeze to the grid (jsdom does no layout, so
-   specs read the specified tracks): [sidebar px, rightbar growth limit].
-   The centre's protected minimum must accompany an open right track. */
+   specs read the specified tracks): [sidebar px, rightbar growth limit] in
+   either docking order. The centre's protected minimum must accompany an open
+   right track. */
 function tracks(frame: HTMLElement): number[] {
-  const match = /^([\d.]+)px minmax\((0|400)px, 1fr\) minmax\(0px, ([\d.]+)px\)$/.exec(frame.style.gridTemplateColumns)
-  if (match === null) throw new Error(`unexpected template: ${frame.style.gridTemplateColumns}`)
-  const rightbar = Number(match[3])
-  if ((match[2] === '400') !== (rightbar > 0)) throw new Error(`centre minimum out of step: ${frame.style.gridTemplateColumns}`)
-  return [Number(match[1]), rightbar]
+  const template = frame.style.gridTemplateColumns
+  const right = /^([\d.]+)px minmax\((0|400)px, 1fr\) minmax\(0px, ([\d.]+)px\)$/.exec(template)
+  if (right !== null) {
+    const rightbar = Number(right[3])
+    if ((right[2] === '400') !== (rightbar > 0)) throw new Error(`centre minimum out of step: ${template}`)
+    return [Number(right[1]), rightbar]
+  }
+  const left = /^([\d.]+)px minmax\(0px, ([\d.]+)px\) minmax\((0|400)px, 1fr\)$/.exec(template)
+  if (left !== null) {
+    const rightbar = Number(left[2])
+    if ((left[3] === '400') !== (rightbar > 0)) throw new Error(`centre minimum out of step: ${template}`)
+    return [Number(left[1]), rightbar]
+  }
+  throw new Error(`unexpected template: ${template}`)
 }
 
 function handleFor(frame: HTMLElement, side: 'sidebar' | 'rightbar'): HTMLElement {
@@ -414,6 +424,66 @@ describe('AppFrame normal width concessions', () => {
     act(() => { instance.actions.toggleSidebar() })
     expect(tracks(frame)[0]).toBe(280)
     expect(instance.getSnapshot().layoutInfo.sidebar).toBe(0)
+  })
+})
+
+describe('AppFrame right column docking side', () => {
+  it('defaults to the right track order and restores it when switched back', () => {
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.openRightbar(true, false) })
+    expect(frame.dataset.rightbarSide).toBe('right')
+    expect(frame.style.gridTemplateColumns).toBe('280px minmax(400px, 1fr) minmax(0px, 864px)')
+    expect(handleFor(frame, 'rightbar').style.left).toBe('1056px')
+
+    act(() => { instance.actions.setRightbarSide('left') })
+    expect(frame.dataset.rightbarSide).toBe('left')
+    expect(frame.style.gridTemplateColumns).toBe('280px minmax(0px, 864px) minmax(400px, 1fr)')
+
+    act(() => { instance.actions.setRightbarSide('right') })
+    expect(frame.style.gridTemplateColumns).toBe('280px minmax(400px, 1fr) minmax(0px, 864px)')
+    expect(handleFor(frame, 'rightbar').style.left).toBe('1056px')
+  })
+
+  it('docks the normal panel left and mirrors the handle drag direction', () => {
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.setRightbarSide('left'); instance.actions.openRightbar(true, false) })
+    expect(tracks(frame)).toEqual([280, 864])
+    const handle = handleFor(frame, 'rightbar')
+    expect(handle.style.left).toBe('1144px')
+
+    // Dragging the right edge of a left-docked panel widens it.
+    drag(handle, 1144, 1244)
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(964)
+    expect(handle.style.left).toBe('1244px')
+    expect(tracks(frame)).toEqual([280, 964])
+
+    drag(handle, 1244, 1044)
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(764)
+    expect(handle.style.left).toBe('1044px')
+    expect(tracks(frame)).toEqual([280, 764])
+  })
+
+  it('keeps the right-edge presentation in fullscreen and resumes the left dock after it', () => {
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.setRightbarSide('left'); instance.actions.openRightbar(true, false) })
+    expect(frame.dataset.rightbarSide).toBe('left')
+
+    act(() => { instance.actions.openRightbar(true, true) })
+    expect(frame.dataset.rightbarSide).toBe('right')
+    expect(frame.style.gridTemplateColumns).toBe('280px minmax(400px, 1fr) minmax(0px, 864px)')
+    expect(frame.querySelector('[data-side="rightbar"]')).toBeNull()
+
+    act(() => { instance.actions.openRightbar(true, false) })
+    expect(frame.dataset.rightbarSide).toBe('left')
+    expect(handleFor(frame, 'rightbar').style.left).toBe('1144px')
+  })
+
+  it('keeps the right order in the narrow overlay range before any presentation report', () => {
+    frameWidth = 767
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.setRightbarSide('left'); instance.actions.openRightbar(true, false) })
+    expect(frame.dataset.rightbarSide).toBe('right')
+    expect(frame.style.gridTemplateColumns).toBe('0px minmax(400px, 1fr) minmax(0px, 345px)')
   })
 })
 

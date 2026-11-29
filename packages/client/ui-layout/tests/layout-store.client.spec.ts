@@ -21,6 +21,7 @@ describe('createLayoutStore', () => {
         rightbarTrack: false,
         rightbarFullscreen: false,
         rightbarInstant: false,
+        rightbarSide: 'right',
       },
     })
   })
@@ -119,7 +120,7 @@ describe('main panel selection', () => {
     expect(store.getSnapshot().layoutInfo).toBe(selected.layoutInfo)
   })
 
-  it.each(['setSidebar', 'toggleSidebar', 'setViewportWidth', 'setRightbar', 'openRightbar', 'closeRightbar'] as const)(
+  it.each(['setSidebar', 'toggleSidebar', 'setViewportWidth', 'setRightbar', 'openRightbar', 'closeRightbar', 'setRightbarSide'] as const)(
     'preserves panelInfo identity when %s changes layoutInfo', (action) => {
       const { store, actions } = createLayoutStore().create()
       actions.selectPanel(panelA)
@@ -132,6 +133,7 @@ describe('main panel selection', () => {
         case 'setRightbar': actions.setRightbar(500); break
         case 'openRightbar': actions.openRightbar(true, true); break
         case 'closeRightbar': actions.closeRightbar(); break
+        case 'setRightbarSide': actions.setRightbarSide('left'); break
       }
       expect(store.getSnapshot().panelInfo).toBe(previous.panelInfo)
       expect(store.getSnapshot().layoutInfo).not.toBe(previous.layoutInfo)
@@ -140,6 +142,18 @@ describe('main panel selection', () => {
 })
 
 describe('right panel', () => {
+  it('defaults to the right docking side and keeps it across presentations', () => {
+    const { store, actions } = createLayoutStore().create()
+    expect(store.getSnapshot().layoutInfo.rightbarSide).toBe('right')
+    actions.openRightbar(true, false)
+    actions.setRightbar(500)
+    actions.setRightbarSide('left')
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ rightbarSide: 'left', rightbar: 500 })
+    actions.openRightbar(true, true)
+    actions.closeRightbar()
+    expect(store.getSnapshot().layoutInfo.rightbarSide).toBe('left')
+  })
+
   it('initializes at 45% of the latest frame only on first opening', () => {
     const { store, actions } = createLayoutStore().create()
     actions.setViewportWidth(1000)

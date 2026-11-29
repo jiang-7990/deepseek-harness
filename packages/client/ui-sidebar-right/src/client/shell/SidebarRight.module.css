@@ -60,6 +60,14 @@
   --dsh-sidebar-width: var(--dsh-sidebar-right-panel-width);
 }
 
+/* The frame publishes the docking side. Docked left, the panel is anchored to
+   the sidebar's edge instead of the frame's right edge; its contents keep
+   their own scrolling and stacking, only the containing edge changes. */
+:global([data-rightbar-side='left']) .panel {
+  left: 0;
+  right: auto;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .panel[data-sidebar-right-opening] {
     --dsh-sidebar-width: var(--dsh-sidebar-right-panel-width);
@@ -86,6 +94,15 @@
   transition: transform var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
+/* Docked left, the closed panel retreats toward the sidebar edge, so the same
+   open and close gesture runs in the opposite horizontal direction. Fullscreen
+   keeps the frame-edge slide of its presentation. */
+:global([data-rightbar-side='left']) .panel:not([data-sidebar-right-panel='fullscreen']):not([data-sidebar-right-open]) :global([data-dockkit-host='dock']),
+:global([data-rightbar-side='left']) .panel:not([data-sidebar-right-panel='fullscreen']):not([data-sidebar-right-open]) :global([data-dockkit-empty]),
+:global([data-rightbar-side='left']) .panel:not([data-sidebar-right-panel='fullscreen']):not([data-sidebar-right-open]) :global([data-dockkit-divider]) {
+  transform: translateX(calc(-1 * var(--dsh-sidebar-width)));
+}
+
 /* An item mounted by the opening has no closed style to slide from; it starts
    at the closed position like the items already mounted. Only an opening
    marks the panel, so items that mount while it stays open, or that a
@@ -98,8 +115,25 @@
   }
 }
 
+/* A left-docked panel starts an opening from its own closed edge too. */
+@starting-style {
+  :global([data-rightbar-side='left']) .panel[data-sidebar-right-panel='push'][data-sidebar-right-opening] :global([data-dockkit-host='dock']),
+  :global([data-rightbar-side='left']) .panel[data-sidebar-right-panel='push'][data-sidebar-right-opening] :global([data-dockkit-empty]),
+  :global([data-rightbar-side='left']) .panel[data-sidebar-right-panel='push'][data-sidebar-right-opening] :global([data-dockkit-divider]) {
+    transform: translateX(calc(-1 * var(--dsh-sidebar-width)));
+  }
+}
+
 .panel[data-sidebar-right-panel='fullscreen'] {
   --dsh-dockkit-dock-layer: 40;
+}
+
+/* Fullscreen covers the frame from the right edge in either docking side: the
+   frame publishes the distance from this column's right edge to the frame's
+   right edge, so the cover does not start from the sidebar. */
+:global([data-rightbar-side='left']) .panel[data-sidebar-right-panel='fullscreen'] {
+  left: auto;
+  right: calc(-1 * var(--dsh-frame-rightbar-shift, 0px));
 }
 
 /* Dockkit owns its pane exclusions and marked strip rows. Electron composes

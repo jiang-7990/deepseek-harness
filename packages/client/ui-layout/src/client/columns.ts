@@ -7,6 +7,9 @@
 /** Resolved widths for one frame. */
 export interface Columns { sidebar: number; center: number; rightbar: number }
 
+/** Side of the conversation on which the right column docks. */
+export type RightbarSide = 'left' | 'right'
+
 /** Center width protected while the normal right column is open. */
 export const CENTER_MIN = 400
 /** Sidebar drag clamp floor. */

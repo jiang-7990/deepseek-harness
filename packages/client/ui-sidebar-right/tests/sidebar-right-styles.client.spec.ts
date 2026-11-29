@@ -29,6 +29,17 @@ describe('SidebarRight.module.css', () => {
       + String.raw`\.panel\[data-sidebar-right-open\] ${host}[^{}]*\{\s*transition: none;\s*}`))
   })
 
+  it('anchors a left-docked panel to the sidebar edge and mirrors its normal slide', () => {
+    expect(css).toMatch(/:global\(\[data-rightbar-side='left'\]\) \.panel\s*\{\s*left: 0;\s*right: auto;\s*}/)
+    expect(css).toContain(String.raw`:global([data-rightbar-side='left']) .panel:not([data-sidebar-right-panel='fullscreen']):not([data-sidebar-right-open]) :global([data-dockkit-host='dock'])`)
+    expect(css).toContain('transform: translateX(calc(-1 * var(--dsh-sidebar-width)));')
+    expect(css).toContain(String.raw`:global([data-rightbar-side='left']) .panel[data-sidebar-right-panel='push'][data-sidebar-right-opening] :global([data-dockkit-host='dock'])`)
+  })
+
+  it('keeps a left-docked fullscreen panel covering from the frame right edge', () => {
+    expect(css).toMatch(/:global\(\[data-rightbar-side='left'\]\) \.panel\[data-sidebar-right-panel='fullscreen'\]\s*\{[^{}]*left: auto;[^{}]*right: calc\(-1 \* var\(--dsh-frame-rightbar-shift, 0px\)\);/)
+  })
+
   it('draws the reveal glow inside a docked pane above sticky code banners, and outside a floating panel over its own shadow', () => {
     const pane = String.raw`\.panel :global\(\[data-dockkit-pane\]\[data-sidebar-right-flash\]\)`
     const float = String.raw`\.panel :global\(\[data-dockkit-float\]\[data-sidebar-right-flash\]\)`

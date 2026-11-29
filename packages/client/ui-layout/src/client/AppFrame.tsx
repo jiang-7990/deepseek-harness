@@ -1,15 +1,16 @@
 /**
  * Three-column shell frame, registered into the built-in 'root' slot (the web
- * shell renders only 'root'). Owns the grid tracks (sidebar | center |
- * rightbar), the drag handles (pointer capture + rAF throttle), the column
- * solve (columns.ts), and the child-slot render decisions: the sidebar slot
- * receives live parameters from that solve. The root-scoped main slot selects
- * the Conversation or a global panel. Each column occupant owns its Session
- * binding and reports the geometry it needs.
+ * shell renders only 'root'). Owns the grid tracks, the drag handles (pointer
+ * capture + rAF throttle), the column solve (columns.ts), and the child-slot
+ * render decisions: the sidebar slot receives live parameters from that solve.
+ * The track order follows the stored docking side — `sidebar | center |
+ * rightbar` on the right, `sidebar | rightbar | center` on the left. The
+ * root-scoped main slot selects the Conversation or a global panel. Each
+ * column occupant owns its Session binding and reports the geometry it needs.
  *
  * The right column is a track, not a box: its occupant draws its panel anchored
- * to the frame's right edge at the resolved normal width, and the
- * track only decides whether the centre makes room for it. The occupant reports
+ * to the frame's edge at the resolved normal width, and the track only decides
+ * whether the centre makes room for it. The occupant reports
  * shown/track/fullscreen through `ctx.layout`; fullscreen keeps the reported
  * track but hides the outer resize handle. Everything arrives through the framework
  * shares — zero cordis or framework imports, zero self-made hooks.
@@ -20,6 +21,7 @@ import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import type { RightbarSide } from './columns.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
 import type { createLayoutStore } from './stores.ts'
 import css from './AppFrame.module.css'
@@ -61,8 +63,9 @@ function MainPanel({ usePanelInfo, renderSlot }: Pick<PropsRuntime<'root'>, 'use
 
 /**
  * Right column grid item. Zero-width unless the occupant asked for a track; the
- * occupant's panel is positioned against the column's right edge, which never
- * moves, so it can hang over the centre when there is no track.
+ * occupant's panel is positioned against the column's outer edge, so it can
+ * hang over the centre when there is no track. The edge is the frame's right
+ * edge when docked right and the sidebar's right edge when docked left.
  */
 function RightbarColumn(props: { children?: ReactNode; inert: boolean }) {
   return <div className={css.rightbarCol} data-rightbar-col {...inertProps(props.inert)}>{props.children}</div>
@@ -180,6 +183,11 @@ export function AppFrame({
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
   const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar
   const centeredSidebar = foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
+  // Fullscreen and the automatic fullscreen used below 768px (the drawer
+  // range) keep their right-edge presentation. The narrow test stands in for
+  // the occupant's first report, so the frame never flashes a left overlay.
+  const rightbarOverlay = layoutInfo.rightbarFullscreen || viewport < SIDEBAR_DRAWER_BREAKPOINT
+  const dockSide: RightbarSide = layoutInfo.rightbarSide === 'left' && !rightbarOverlay ? 'left' : 'right'
   const sidebarCollapsed = narrow ? !layoutInfo.narrowExpanded : layoutInfo.sidebar === 0
   const drawerOpen = drawer && !sidebarCollapsed
   // Entering drawer mode from a collapsed rail hides the backing immediately.
@@ -265,8 +273,10 @@ export function AppFrame({
   }, [actions])
   const onRightbarStart = useCallback(() => { rightbarBase.current = rightbarWidth.current; setDragging(true) }, [])
   const onRightbarDrag = useCallback((dx: number) => {
-    actions.setRightbar(rightbarBase.current - dx)
-  }, [actions])
+    // The handle is the panel's outer edge: dragging it right widens a left
+    // dock and narrows a right dock.
+    actions.setRightbar(dockSide === 'left' ? rightbarBase.current + dx : rightbarBase.current - dx)
+  }, [actions, dockSide])
   const productTitle = process.env.DSH_CLIENT_TITLE ?? t('brand.localBuild')
   // The rendered template lets the grid solve the squeeze natively: the centre
   // declares its protected minimum and the right column bids up to the clamped
@@ -276,6 +286,17 @@ export function AppFrame({
   // whole and was corrected two frames later — visible jitter. cols keeps only
   // the discrete decisions (track present, collapse state) and the drag base.
   const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO)
+  const centerTrack = `minmax(${cols.rightbar === 0 ? 0 : CENTER_MIN}px, 1fr)`
+  const rightbarTrack = `minmax(0px, ${rightbarMax}px)`
+  // The same resolved widths in the stored track order. A left dock keeps the
+  // sidebar's own edge fixed; the conversation moves to the far side of the
+  // panel. A right dock keeps the frame's right edge fixed instead.
+  const gridTemplateColumns = dockSide === 'left'
+    ? `${cols.sidebar}px ${rightbarTrack} ${centerTrack}`
+    : `${cols.sidebar}px ${centerTrack} ${rightbarTrack}`
+  const rightbarHandleLeft = dockSide === 'left'
+    ? cols.sidebar + normal.rightbar
+    : viewport - normal.rightbar
   const sidebarWidth = drawer
     ? Math.min(layoutInfo.sidebar || SIDEBAR_DEFAULT, Math.max(0, viewport - 48))
     : cols.sidebar
@@ -303,12 +324,14 @@ export function AppFrame({
       style={{
         ...(windowsTitlebar
           ? { '--dsh-windows-sidebar-width': `${cols.sidebar}px` } : {}),
-        gridTemplateColumns:
-          `${cols.sidebar}px minmax(${cols.rightbar === 0 ? 0 : CENTER_MIN}px, 1fr) minmax(0px, ${rightbarMax}px)`,
+        ...(dockSide === 'left'
+          ? { '--dsh-frame-rightbar-shift': `${cols.center}px` } : {}),
+        gridTemplateColumns,
       }}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-sidebar-drawer={drawer || undefined}
       data-sidebar-instant={drawer && sidebarCollapsed && sidebarTransition.instant || undefined}
+      data-rightbar-side={dockSide}
       data-rightbar-collapsed={cols.rightbar === 0 || undefined}
       data-rightbar-fullscreen={layoutInfo.rightbarFullscreen || undefined}
       data-rightbar-instant={layoutInfo.rightbarInstant || undefined}
@@ -347,7 +370,7 @@ export function AppFrame({
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}
       {!drawer && !centeredSidebar && !sidebarCollapsed && <DragHandle side="sidebar" left={cols.sidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} />}
       {layoutInfo.rightbarShown && !layoutInfo.rightbarFullscreen && normal.rightbar > 0 && (
-        <DragHandle side="rightbar" left={viewport - normal.rightbar} onStart={onRightbarStart} onDrag={onRightbarDrag} onEnd={onDragEnd} />
+        <DragHandle side="rightbar" left={rightbarHandleLeft} onStart={onRightbarStart} onDrag={onRightbarDrag} onEnd={onDragEnd} />
       )}
     </div>
   )
