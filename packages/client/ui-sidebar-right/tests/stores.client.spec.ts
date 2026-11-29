@@ -516,3 +516,122 @@ describe('createSidebarRightStore — reveals of floating tabs', () => {
     expect(Object.values(layout().tabs).filter(tab => tab.kind === 'files')).toHaveLength(2)
   })
 })
+
+describe('createSidebarRightStore — replacement over pinned tabs', () => {
+  it('keeps a docked pinned tab named by replaceTab and opens the content beside it', () => {
+    const { actions, layout, entries, guide, expand } = harness()
+    expand()
+    let pinned: TabId | undefined
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:a', title: 'a' }, (id) => { pinned = id })
+    if (pinned === undefined) throw new Error('expected the opened tab')
+    const paneId = findTabPane(layout(), pinned).id
+    actions.setPinned(SESSION, [pinned])
+    const recorded = entries()
+    let settled: TabId | undefined
+
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:b', title: 'b', replaceTab: pinned }, (id) => { settled = id })
+
+    if (settled === undefined) throw new Error('expected the settled tab')
+    // The replacement is ignored, so the pinned tab keeps its pane and slot and
+    // the content lands as an ordinary open at the end of the strip.
+    expect(layout().tabs[pinned]).toBeDefined()
+    expect(getPane(layout(), paneId).tabs).toEqual([guide(), pinned, settled])
+    expect(getPane(layout(), paneId).activeTabId).toBe(settled)
+    expect(entries()).toBe(recorded + 1)
+  })
+
+  it('keeps a floating pinned tab named by replaceTab and opens the content in the dock', () => {
+    const { actions, layout, expand, guide } = harness()
+    expand()
+    let pinned: TabId | undefined
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:a', title: 'a' }, (id) => { pinned = id })
+    if (pinned === undefined) throw new Error('expected the opened tab')
+    actions.floatTab(SESSION, pinned, { x: 10, y: 20, width: 300, height: 200 })
+    actions.setPinned(SESSION, [pinned])
+    let settled: TabId | undefined
+
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:b', title: 'b', replaceTab: pinned }, (id) => { settled = id })
+
+    if (settled === undefined) throw new Error('expected the settled tab')
+    expect(layout().tabs[pinned]).toBeDefined()
+    expect(findTabPane(layout(), pinned).host).toBe('float')
+    expect(findTabPane(layout(), settled).host).toBe('dock')
+    expect(getPane(layout(), layout().rootId).tabs).toEqual([guide(), settled])
+    expect(layout().floats).toHaveLength(1)
+  })
+
+  it('still closes an unpinned replaceTab tab and seats the content in its slot', () => {
+    const { actions, layout, entries, guide, expand } = harness()
+    expand()
+    let replaced: TabId | undefined
+    let beside: TabId | undefined
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:a', title: 'a' }, (id) => { replaced = id })
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:b', title: 'b' }, (id) => { beside = id })
+    if (replaced === undefined || beside === undefined) throw new Error('expected the opened tabs')
+    const paneId = layout().activePaneId
+    const recorded = entries()
+    let settled: TabId | undefined
+
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:c', title: 'c', replaceTab: replaced }, (id) => { settled = id })
+
+    if (settled === undefined) throw new Error('expected the settled tab')
+    expect(layout().tabs[replaced]).toBeUndefined()
+    expect(getPane(layout(), paneId).tabs).toEqual([guide(), settled, beside])
+    expect(getPane(layout(), paneId).activeTabId).toBe(settled)
+    expect(entries()).toBe(recorded + 1)
+  })
+})
+
+describe('createSidebarRightStore — focus after closing a pane\'s active tab', () => {
+  /** Put the seeded guide last in its pane and activate the first tab: closing it
+   * leaves the guide beside a plain neighbour, so the kit's own neighbour focus
+   * would not reach the guide. */
+  function paneWithGuideLast() {
+    const held = harness()
+    const { actions, layout, guide, expand } = held
+    expand()
+    let first: TabId | undefined
+    let second: TabId | undefined
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:a', title: 'a' }, (id) => { first = id })
+    actions.openContent(SESSION, { kind: 'text', contentId: 'file:b', title: 'b' }, (id) => { second = id })
+    if (first === undefined || second === undefined) throw new Error('expected the opened tabs')
+    const paneId = layout().activePaneId
+    actions.placeTab(SESSION, guide(), paneId, 3)
+    actions.focusTab(SESSION, first)
+    expect(getPane(layout(), paneId).tabs).toEqual([first, second, guide()])
+    return { ...held, paneId, first, second }
+  }
+
+  it('focuses the pinned guide it leaves in the pane, in the same entry', () => {
+    const { actions, layout, entries, surface, paneId, first, guide } = paneWithGuideLast()
+    actions.setPinned(SESSION, [guide()])
+    expect(surface().pinned).toEqual([guide()])
+    const recorded = entries()
+
+    actions.closeTab(SESSION, first)
+
+    expect(layout().tabs[first]).toBeUndefined()
+    // One entry carries both the close and the focus: one step back restores both.
+    expect(getPane(layout(), paneId).activeTabId).toBe(guide())
+    expect(layout().activePaneId).toBe(paneId)
+    expect(entries()).toBe(recorded + 1)
+
+    actions.undo(SESSION)
+    expect(layout().tabs[first]).toBeDefined()
+    expect(getPane(layout(), paneId).activeTabId).toBe(first)
+  })
+
+  it('leaves the kit\'s neighbour focus alone when no pinned guide remains', () => {
+    const { actions, layout, entries, paneId, first, guide } = paneWithGuideLast()
+    const neighbour = getPane(layout(), paneId).tabs[1]
+    const recorded = entries()
+
+    actions.closeTab(SESSION, first)
+
+    expect(layout().tabs[first]).toBeUndefined()
+    // The guide is still the pane's last tab, but not pinned: nothing focuses it.
+    expect(getPane(layout(), paneId).activeTabId).toBe(neighbour)
+    expect(getPane(layout(), paneId).activeTabId).not.toBe(guide())
+    expect(entries()).toBe(recorded + 1)
+  })
+})

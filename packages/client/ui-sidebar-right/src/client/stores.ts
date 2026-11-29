@@ -100,7 +100,11 @@ export interface OpenContentIntent {
   readonly paneId?: PaneId
   /** Split the target pane and put new content alone in the new pane. */
   readonly preferNewPane?: boolean
-  /** Land new content in this tab's place and close it in the same entry; a reveal keeps it. See `SidebarRightPlacement.replaceTab`. */
+  /**
+   * Land new content in this tab's place and close it in the same entry; a
+   * reveal keeps it, and a pinned tab stays while the content opens as if no tab
+   * were named. See `SidebarRightPlacement.replaceTab`.
+   */
   readonly replaceTab?: TabId
   /** Resource tabs reveal an existing identity by default; `false` permits duplicates. Pages always deduplicate within the target pane. */
   readonly revealIfOpened?: boolean
@@ -217,6 +221,25 @@ function pageKind(state: LayoutState, tabId: TabId): string | undefined {
 export function soleDockedTab(state: LayoutState, tabId: TabId): boolean {
   const pane = findTabPane(state, tabId)
   return pane.host === 'dock' && pane.tabs.length === 1 && dockPaneIds(state).length === 1
+}
+
+/**
+ * The pinned guide page a docked pane still shows after `closed` leaves it.
+ *
+ * A pinned guide is the pane's default page, so closing the active tab that
+ * displaced it returns the pane to the guide rather than to whichever strip
+ * neighbour the kit would pick. Floats hold one tab, so they never leave one.
+ * @param surface - the session's surface, read for the pinned mirror.
+ * @param state - the layout before the close.
+ * @param closed - the tab about to close.
+ * @returns the guide's id, or `undefined` when the close leaves none.
+ */
+function pinnedGuideLeft(surface: SurfaceState, state: LayoutState, closed: TabId): TabId | undefined {
+  const pane = findTabPane(state, closed)
+  if (pane.host !== 'dock' || pane.activeTabId !== closed) return undefined
+  return pane.tabs.find(id => id !== closed
+    && state.tabs[id]?.kind === GUIDE_KIND
+    && surface.pinned.includes(id))
 }
 
 /** Focus a tab: nothing to plan while it is its pane's active tab and its pane is the active one. */
@@ -396,7 +419,13 @@ export function createSidebarRightStore(
           }
           const { kind, contentId, title } = intent
           // A `replaceTab` tab that has closed since names no place, as the controller reads it.
-          const replace = intent.replaceTab !== undefined && state.tabs[intent.replaceTab] !== undefined ? intent.replaceTab : undefined
+          const named = intent.replaceTab !== undefined && state.tabs[intent.replaceTab] !== undefined ? intent.replaceTab : undefined
+          // A pinned tab is never replaced. Every other close path refuses it, so
+          // an open naming it would be the one way to remove it; dropping the
+          // replacement leaves the tab in its pane and slot, and the content
+          // opens as if no tab were named — into the active pane, at the end of
+          // its strip — for docked and floating targets alike.
+          const replace = named !== undefined && s.pinned.includes(named) ? undefined : named
           // A docked replaced tab lends its pane and slot; a floating one is
           // replaced in its panel below, because a floating pane holds one tab.
           const replaced = replace === undefined ? undefined : findTabPane(state, replace)
@@ -478,9 +507,18 @@ export function createSidebarRightStore(
       closeTab: (d, sessionId: string, tabId: TabId) => {
         d.bySession = seat(d, sessionId, s => advance(s, (state) => {
           if (!canCloseTab(s, tabId)) return []
-          if (!soleDockedTab(state, tabId)) return [{ type: 'closeTab', tabId }]
+          const guide = pinnedGuideLeft(s, state, tabId)
+          if (!soleDockedTab(state, tabId)) {
+            // Closing a pane's active tab focuses the pinned guide it leaves in
+            // that pane, in this same entry, so the column keeps its default
+            // page in view instead of an ordinary strip neighbour.
+            return guide === undefined
+              ? [{ type: 'closeTab', tabId }]
+              : [{ type: 'closeTab', tabId }, { type: 'focusTab', tabId: guide }]
+          }
           // The collapse also leaves fullscreen: the reopened column shows only
-          // the reseeded default page, which never earns the whole window.
+          // the reseeded default page, which never earns the whole window. A
+          // sole docked tab leaves no guide behind to focus.
           return [{ type: 'closeTab', tabId }, ...planSetMode(state, 'push'), ...planSetExpanded(state, false)]
         }, seed))
       },
